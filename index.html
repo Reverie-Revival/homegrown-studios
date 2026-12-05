@@ -62,6 +62,7 @@ h1{font-size:20px;margin:0;white-space:nowrap}
   <button id="recBtn">🔴 Record</button>
   <div id="clock">0:00.0</div>
   <button id="homeBtn" title="Back to the start">⏮ Start</button>
+  <button id="undoBtn" title="Take back the last thing you did">↩ Undo</button><button id="redoBtn" title="Put back what you just undid">↪ Redo</button>
   <div class="spacer"></div>
   <div class="setting"><span class="lbl">Speed (BPM)</span><button id="bpmDown">−</button><span id="bpm">100</span><button id="bpmUp">+</button></div>
   <button id="moreBtn" aria-expanded="false">⚙ More settings</button>
@@ -98,6 +99,8 @@ h1{font-size:20px;margin:0;white-space:nowrap}
 .clip.muted{opacity:.35}
 .clip canvas{position:absolute;inset:0;width:100%;height:100%}
 .busy .th,.busy .cutbtn,.busy .gluebtn{display:none}
+.gluing .th,.gluing .cutbtn{display:none}
+.gluing .clip:not(.glueSrc){outline:3px dashed var(--accent);outline-offset:-3px;cursor:pointer;animation:pulse 1.2s infinite}
 .cutbtn{position:absolute;top:6px;width:36px;height:36px;min-height:0;min-width:0;padding:0;border-radius:50%;background:#fff;color:#d11;border:2px solid #d11;font-size:18px;z-index:4;cursor:pointer}
 .gluebtn{position:absolute;right:32px;top:6px;min-height:0;padding:5px 10px;border-radius:14px;background:#fff;color:#111;border:2px solid #111;font-size:13px;z-index:4;cursor:pointer}
 .clip.sel .cname{left:30px}
@@ -149,10 +152,10 @@ h1{font-size:20px;margin:0;white-space:nowrap}
     <h2>Selected part</h2>
     <div id="selEmpty">Click a part on the timeline to name it, color it, change its volume, trim it, cut it or glue it to another part.</div>
     <div id="selBox" style="display:none">
-      <div class="row"><input id="selName" aria-label="Part name"><button id="muteBtn">🔇 Mute</button><button id="dupBtn">⧉ Copy</button><button id="cutBtn" title="Cut the part in two where the white line is">✂ Cut</button><button id="glueBtn" title="Join this part to the next one in its row">🔗 Glue</button><button id="delBtn">🗑 Delete</button></div>
+      <div class="row"><input id="selName" aria-label="Part name"><button id="muteBtn">🔇 Mute</button><button id="dupBtn">⧉ Copy</button><button id="cutBtn" title="Cut the part in two where the white line is">✂ Cut</button><button id="glueBtn" title="Press, then tap the part to glue it to">🔗 Glue</button><button id="delBtn">🗑 Delete</button></div>
       <div class="line2"><div class="swatches" id="swatches"></div>
         <div class="row"><span style="font-size:14px;color:var(--dim)">Volume</span><input id="selVol" type="range" min="0" max="1.5" step="0.01"><b id="volVal" style="min-width:48px;text-align:right">100%</b></div></div>
-      <p class="hint">Trim: drag the white handles on the part's edges. Cut: tap the part where you want to cut, then tap ✂. Glue: 🔗 joins it to the next part in its row. Nothing is lost when you trim: drag the handles back out.</p>
+      <p class="hint">Trim: drag the white handles on the part's edges. Cut: tap the part where you want to cut, then tap ✂. Glue: press 🔗, then tap any other part to merge the two. Nothing is lost when you trim: drag the handles back out.</p>
     </div>
   </div>
   <div class="card">
@@ -174,8 +177,10 @@ let pos = 0;               // playhead position (seconds)
 let state = "idle", startPos = 0, recLane = 0;
 let t0 = 0, sources = [], clickTimer = null, raf = null, endTimer = null;
 let recChunks = [], recFirstTime = null;
+const undoStack = [], redoStack = [];   // each: {label, snap}
+let renameOpen = false, volOpen = false;
 const MIN_PART = 0.2;      // a part can't be trimmed shorter than this (seconds)
-let db = null, saveReady = false, saveTimer = null, pendingSong = null, savedAudio = new Set(), persistAsked = false;
+let db = null, saveReady = false, saveTimer = null, pendingSong = null, savedAudio = new Map(), persistAsked = false;   // clip id -> the sound last saved for it
 
 const $ = id => document.getElementById(id);
 const DEFAULT_MSG = $("status").textContent;
@@ -253,9 +258,35 @@ async function ensureMic(){
   return true;
 }
 
+/* ---------- undo / redo ---------- */
+function snapshot(){
+  return {bpm, sel: selected ? selected.id : null,
+    clips: clips.map(c => ({id: c.id, name: c.name, color: c.color, buffer: c.buffer, start: c.start, lane: c.lane, vol: c.vol, muted: c.muted, off: c.off, len: c.len}))};
+}
+function commitUndo(label, before){ undoStack.push({label, snap: before}); if (undoStack.length > 40) undoStack.shift(); redoStack.length = 0; refreshButtons(); }
+function pushUndo(label){ commitUndo(label, snapshot()); }      // call just BEFORE changing something
+function restoreSnapshot(snap){
+  endGlueMode();
+  clips.forEach(c => { try{ c.gain.disconnect(); }catch(e){} });
+  clips = snap.clips.map(m => { const c = Object.assign({}, m); c.gain = ctx.createGain(); c.gain.connect(master); updateGain(c); return c; });
+  bpm = snap.bpm; $("bpm").textContent = bpm;
+  resetDelete(); selected = clips.find(c => c.id === snap.sel) || null;
+  render(); select(selected); changed();
+}
+function stepHistory(from, to, verb){
+  if (!from.length || state !== "idle" || pendingSong) return;
+  endGlueMode();
+  const e = from.pop();
+  to.push({label: e.label, snap: snapshot()});
+  restoreSnapshot(e.snap);
+  status(`${verb} ${e.label}.`);
+}
+const undo = () => stepHistory(undoStack, redoStack, "↩ Undid");
+const redo = () => stepHistory(redoStack, undoStack, "↪ Redid");
+
 /* ---------- clips ---------- */
-function addClip(buffer, start, lane, name){
-  ensureCtx();
+function addClip(buffer, start, lane, name, label = "adding a part"){
+  ensureCtx(); pushUndo(label);
   const c = {id: nextId, name: name || `Part ${nextId}`, color: COLORS[(nextId-1) % COLORS.length], buffer, start, lane, vol: 1, muted: false, off: 0, len: buffer.duration};   // off/len = the trimmed piece of the recording
   nextId++;
   c.gain = ctx.createGain(); c.gain.connect(master);
@@ -300,7 +331,7 @@ function render(){
   }
   clips.forEach(c => {
     const el = document.createElement("div");
-    el.className = "clip" + (c === selected ? " sel" : "") + (c.muted ? " muted" : "");
+    el.className = "clip" + (c === selected ? " sel" : "") + (c.muted ? " muted" : "") + (c === gluing ? " glueSrc" : "");
     el.style.background = c.color;
     el.innerHTML = `<canvas></canvas><div class="cname"></div>`;
     el.querySelector(".cname").textContent = c.name + (c.muted ? " (muted)" : "");
@@ -350,9 +381,11 @@ function placePlayhead(t = pos){ $("playhead").style.left = (t * pps) + "px"; $(
 let drag = null;
 function startDrag(e, c){
   e.stopPropagation();
+  if (gluing){ if (c !== gluing) doGlue(gluing, c); else cancelGlue("Glue cancelled."); return; }
   const wasSelected = selected === c;
   select(c);
   if (state !== "idle") return;
+  const before = snapshot();
   drag = {c, x: e.clientX, y: e.clientY, start: c.start, lane: c.lane, moved: false};
   c.el.setPointerCapture(e.pointerId);
   c.el.classList.add("dragging");
@@ -370,6 +403,7 @@ function startDrag(e, c){
     c.el.onpointermove = c.el.onpointerup = c.el.onpointercancel = null;
     if (c.pendingLane !== undefined){ c.lane = c.pendingLane; delete c.pendingLane; }
     const tapped = !drag.moved && wasSelected && ev && ev.type === "pointerup";
+    if (c.start !== drag.start || c.lane !== drag.lane) commitUndo("move", before);
     drag = null;
     if (tapped){ pos = Math.max(0, (ev.clientX - $("inner").getBoundingClientRect().left) / pps); }   // tap the selected card = put the cut line there
     render(); changed();
@@ -387,7 +421,7 @@ function addHandles(c){
 function trimDrag(e, c, side){
   e.stopPropagation(); e.preventDefault();
   if (state !== "idle") return;
-  const h = e.currentTarget, o = {x: e.clientX, off: c.off, len: c.len, start: c.start};
+  const h = e.currentTarget, o = {x: e.clientX, off: c.off, len: c.len, start: c.start}, before = snapshot();
   h.setPointerCapture(e.pointerId);
   h.onpointermove = ev => {
     let dt = (ev.clientX - o.x) / pps;
@@ -402,7 +436,7 @@ function trimDrag(e, c, side){
   };
   h.onpointerup = h.onpointercancel = () => {
     h.onpointermove = h.onpointerup = h.onpointercancel = null;
-    if (c.off !== o.off || c.len !== o.len) changed();
+    if (c.off !== o.off || c.len !== o.len){ commitUndo("trim", before); changed(); }
   };
 }
 
@@ -416,41 +450,56 @@ function cutSelected(){          // cut the selected part in two at the playhead
   const c = selected; if (!c || state !== "idle") return;
   const left = pos - c.start, right = c.start + c.len - pos;
   if (left < MIN_PART || right < MIN_PART){ status("Tap on the part where you want to cut (not right at an edge), then press ✂ Cut."); return; }
+  pushUndo("cut");
   newClip({name: c.name + " (cut)", color: c.color, buffer: c.buffer, start: pos, lane: c.lane, vol: c.vol, muted: c.muted, off: c.off + left, len: right});
   c.len = left;
   render(); select(c); changed();
   status(`Cut “${c.name}” in two. Drag the pieces apart, 🗑 Delete the piece you don't want, then press 🔗 Glue to join the rest.`);
 }
-function nextInRow(a){           // the closest part to the right of this one in the same row
-  let best = null;
-  clips.forEach(c => { if (c !== a && c.lane === a.lane && c.start >= a.start - 1e-6 && (!best || c.start < best.start)) best = c; });
-  return best;
+let gluing = null;     // the part Glue was pressed on, while we wait for you to tap the part to glue it to
+function endGlueMode(){
+  gluing = null; document.body.classList.remove("gluing"); $("glueBtn").textContent = "🔗 Glue";
 }
-function glueSelected(){         // stick the next part in the row onto the end of the selected one, as one part
+function cancelGlue(msg){
+  if (!gluing) return;
+  endGlueMode(); render(); if (msg) status(msg);
+}
+function glueSelected(){         // press Glue, then tap the part to glue it to (any part: beside it, above it or below it)
+  if (gluing){ cancelGlue("Glue cancelled."); return; }
   const a = selected; if (!a || state !== "idle") return;
-  const b = nextInRow(a);
-  if (!b){ status("To glue, put another part to the right of this one in the same row, then press 🔗 Glue."); return; }
-  const sameRecording = a.buffer === b.buffer && Math.abs(b.off - (a.off + a.len)) < 0.002 && a.vol === b.vol && a.muted === b.muted;
-  if (sameRecording){ a.len += b.len; }                       // two halves of one recording: just join them back, nothing lost
+  if (clips.length < 2){ status("To glue, you need a second part. Record or add one, then press 🔗 Glue."); return; }
+  gluing = a; document.body.classList.add("gluing"); $("glueBtn").textContent = "✖ Cancel glue";
+  render();
+  status(`Now tap the part you want to glue “${a.name}” to. It can be beside it, above it or below it. (Press ✖ Cancel glue to stop.)`);
+}
+function doGlue(a, b){           // merge b into a: one part, everything stays at its place in the song
+  endGlueMode();
+  const left = a.start <= b.start ? a : b, right = left === a ? b : a;
+  const halvesOfOne = a.buffer === b.buffer && Math.abs(right.off - (left.off + left.len)) < 0.002 &&
+    Math.abs(right.start - (left.start + left.len)) < 0.01 && a.vol === b.vol && a.muted === b.muted;
+  pushUndo("glue");
+  if (halvesOfOne){ a.off = left.off; a.start = left.start; a.len = left.len + right.len; }   // two halves of one recording: join them back, nothing lost
   else {
-    const sr = a.buffer.sampleRate, la = Math.round(a.len * sr), lb = Math.round(b.len * sr);
+    const sr = a.buffer.sampleRate, start = Math.min(a.start, b.start), end = Math.max(a.start + a.len, b.start + b.len);
+    const n = Math.max(1, Math.round((end - start) * sr));
     const channels = Math.max(a.buffer.numberOfChannels, b.buffer.numberOfChannels), both = a.muted && b.muted;
-    const out = ctx.createBuffer(channels, la + lb, sr);
-    const gainOf = c => both ? c.vol : (c.muted ? 0 : c.vol);   // volumes are baked in, so the glued part keeps what you hear
-    const copy = (c, k, dst, at, n) => {
-      const src = c.buffer.getChannelData(Math.min(k, c.buffer.numberOfChannels - 1)), rate = c.buffer.sampleRate / sr, g = gainOf(c), base = c.off * c.buffer.sampleRate;
-      for (let i = 0; i < n; i++){
+    const out = ctx.createBuffer(channels, n, sr);
+    const gainOf = c => both ? c.vol : (c.muted ? 0 : c.vol);     // volumes are baked in, so the glued part sounds like what you heard
+    const mixIn = (c, k, dst) => {
+      const src = c.buffer.getChannelData(Math.min(k, c.buffer.numberOfChannels - 1)), rate = c.buffer.sampleRate / sr, g = gainOf(c);
+      const base = c.off * c.buffer.sampleRate, at = Math.round((c.start - start) * sr), count = Math.round(c.len * sr);
+      for (let i = 0; i < count && at + i < n; i++){
         const x = base + i * rate, i0 = Math.floor(x), f = x - i0;
-        dst[at + i] = ((src[i0] || 0) * (1 - f) + (src[i0 + 1] || 0) * f) * g;
+        dst[at + i] += ((src[i0] || 0) * (1 - f) + (src[i0 + 1] || 0) * f) * g;
       }
     };
-    for (let k = 0; k < channels; k++){ const d = out.getChannelData(k); copy(a, k, d, 0, la); copy(b, k, d, la, lb); }
-    a.buffer = out; a.off = 0; a.len = out.duration; a.vol = 1; a.muted = both;
-    savedAudio.delete(a.id);                                   // its sound changed, so it must be saved again
+    for (let k = 0; k < channels; k++){ const d = out.getChannelData(k); mixIn(a, k, d); mixIn(b, k, d); }   // gaps stay silent, overlaps play together
+    a.buffer = out; a.off = 0; a.len = out.duration; a.start = start; a.vol = 1; a.muted = both;
+    savedAudio.delete(a.id);                                     // its sound changed, so it must be saved again
   }
   clips = clips.filter(c => c !== b); try{ b.gain.disconnect(); }catch(e){}
   render(); select(a); changed();
-  status(`Glued “${a.name}” and “${b.name}” into one part.`);
+  status(`Glued “${b.name}” into “${a.name}”. Press ↩ Undo if that was a mistake.`);
 }
 function updateCutMarks(){       // the ✂ on the selected part at the playhead, and 🔗 when there is a part to glue on
   document.querySelectorAll(".cutbtn,.gluebtn").forEach(el => el.remove());
@@ -462,8 +511,8 @@ function updateCutMarks(){       // the ✂ on the selected part at the playhead
     b.addEventListener("pointerdown", e => e.stopPropagation());
     b.addEventListener("click", cutSelected);
   }
-  if (nextInRow(c) && c.len * pps >= 150){
-    c.el.insertAdjacentHTML("beforeend", `<button class="gluebtn" aria-label="Glue to the next part" title="Glue to the next part">🔗 Glue</button>`);
+  if (clips.length > 1 && c.len * pps >= 150){
+    c.el.insertAdjacentHTML("beforeend", `<button class="gluebtn" aria-label="Glue to another part" title="Glue to another part">${gluing ? "✖ Cancel" : "🔗 Glue"}</button>`);
     const g = c.el.querySelector(".gluebtn");
     g.addEventListener("pointerdown", e => e.stopPropagation());
     g.addEventListener("click", glueSelected);
@@ -482,6 +531,7 @@ function movePlayhead(clientX, keepSelection){
 let tap = null;
 $("timeline").addEventListener("pointerdown", e => {
   if (e.target.closest(".clip") || state !== "idle") return;
+  if (gluing){ cancelGlue("Glue cancelled."); return; }
   const onRuler = !!e.target.closest("#ruler");
   if (e.pointerType === "touch"){ tap = {x: e.clientX, y: e.clientY, scroll: $("timeline").scrollLeft, onRuler}; return; } // wait: might be a swipe
   movePlayhead(e.clientX, onRuler);
@@ -497,6 +547,7 @@ $("timeline").addEventListener("pointercancel", () => { tap = null; });
 /* ---------- selection panel ---------- */
 function select(c){
   if (c !== selected) resetDelete();
+  renameOpen = volOpen = false;
   selected = c;
   document.querySelectorAll(".clip").forEach(el => el.classList.remove("sel"));
   document.querySelectorAll(".th").forEach(h => h.remove());
@@ -512,17 +563,18 @@ function select(c){
   COLORS.forEach(col => {
     const b = document.createElement("button");
     b.className = "sw" + (col === c.color ? " on" : ""); b.style.background = col; b.setAttribute("aria-label", "Color");
-    b.onclick = () => { c.color = col; render(); select(c); changed(); };
+    b.onclick = () => { if (c.color !== col) pushUndo("colour change"); c.color = col; render(); select(c); changed(); };
     $("swatches").appendChild(b);
   });
 }
-$("selName").oninput = e => { if (selected){ selected.name = e.target.value; selected.el.querySelector(".cname").textContent = selected.name; changed(); } };
-$("selVol").oninput = e => { if (selected){ selected.vol = +e.target.value; updateGain(selected); $("volVal").textContent = Math.round(selected.vol * 100) + "%"; drawWave(selected); changed(); } };
-$("muteBtn").onclick = () => { if (!selected) return; selected.muted = !selected.muted; updateGain(selected); render(); select(selected); changed(); };
+$("selName").oninput = e => { if (selected){ if (!renameOpen){ pushUndo("rename"); renameOpen = true; } selected.name = e.target.value; selected.el.querySelector(".cname").textContent = selected.name; changed(); } };
+$("selVol").onchange = () => { volOpen = false; };
+$("selVol").oninput = e => { if (selected){ if (!volOpen){ pushUndo("volume change"); volOpen = true; } selected.vol = +e.target.value; updateGain(selected); $("volVal").textContent = Math.round(selected.vol * 100) + "%"; drawWave(selected); changed(); } };
+$("muteBtn").onclick = () => { if (!selected) return; pushUndo(selected.muted ? "unmute" : "mute"); selected.muted = !selected.muted; updateGain(selected); render(); select(selected); changed(); };
 $("dupBtn").onclick = () => {
   if (!selected || state !== "idle") return;
   const s = selected, at = s.start + s.len;
-  const c = addClip(s.buffer, snapOn ? Math.ceil(at / spb() - 0.001) * spb() : at, s.lane, s.name);
+  const c = addClip(s.buffer, snapOn ? Math.ceil(at / spb() - 0.001) * spb() : at, s.lane, s.name, "copy");
   c.color = s.color; c.vol = s.vol; c.off = s.off; c.len = s.len; updateGain(c); render(); select(c); changed();
   status(`Copied "${s.name}" right after the original. Drag it wherever you want.`);
 };
@@ -535,8 +587,9 @@ $("delBtn").onclick = () => {
   const b = $("delBtn");
   if (!selected || state !== "idle") return;
   if (delArmed === selected){
+    pushUndo("delete");
     clips = clips.filter(c => c !== selected);
-    status(`"${selected.name}" deleted.`);
+    status(`"${selected.name}" deleted. Press ↩ Undo if that was a mistake.`);
     resetDelete(); select(null); render(); changed();
   } else { resetDelete(); delArmed = selected; b.classList.add("sure"); b.textContent = "Sure?"; delTimer = setTimeout(resetDelete, 2500); }
 };
@@ -576,7 +629,7 @@ function startClips(){
   });
 }
 function play(){
-  ensureCtx();
+  cancelGlue(); ensureCtx();
   if (!clips.length){ status("Nothing recorded yet. Press 🔴 Record first."); return; }
   if (pos >= songEnd()) pos = 0;
   state = "playing"; startPos = pos;
@@ -586,7 +639,7 @@ function play(){
   status("Playing…"); refreshButtons(); animate();
 }
 async function record(){
-  ensureCtx();
+  cancelGlue(); ensureCtx();
   if (!(await ensureMic())) return;
   const countBeats = countOn ? 4 : 0;
   startPos = pos; recLane = freeLane(pos);
@@ -622,7 +675,7 @@ function finishRecording(){
   if (skip >= 0) out = all.subarray(skip);
   else { const pad = Math.min(-skip, sr); out = new Float32Array(all.length + pad); out.set(all, pad); }   // the mic started a hair late: keep the timing by adding silence
   const buf = ctx.createBuffer(1, out.length, sr); buf.copyToChannel(out, 0);
-  const c = addClip(buf, startPos, recLane);
+  const c = addClip(buf, startPos, recLane, undefined, "recording");
   status(`✅ Recorded "${c.name}". Give it a name and color below, and drag it to move it.`);
 }
 function animate(){
@@ -651,6 +704,9 @@ function refreshButtons(){
   $("recBtn").classList.toggle("on", state === "recording");
   $("recBtn").disabled = state === "playing";
   ["homeBtn","exportBtn","addFileBtn","dupBtn","delBtn","bpmDown","bpmUp","newSongBtn","startNewBtn","continueBtn","cutBtn","glueBtn"].forEach(id => $(id).disabled = busy);
+  $("undoBtn").disabled = busy || !undoStack.length || !!pendingSong;
+  $("redoBtn").disabled = busy || !redoStack.length || !!pendingSong;
+  if (gluing) ["dupBtn","cutBtn","delBtn","muteBtn"].forEach(id => $(id).disabled = true);   // finish or cancel the glue first
   document.body.classList.toggle("busy", busy);   // hides the trim handles while playing or recording
   if (pendingSong){ $("recBtn").disabled = true; $("addFileBtn").disabled = true; }   // choose Continue or New first, so nothing saved gets overwritten
 }
@@ -663,7 +719,7 @@ $("fileIn").onchange = async e => {
   ensureCtx();
   try{
     const buf = await ctx.decodeAudioData(await f.arrayBuffer());
-    const c = addClip(buf, pos, freeLane(pos), f.name.replace(/\.[^.]+$/, ""));
+    const c = addClip(buf, pos, freeLane(pos), f.name.replace(/\.[^.]+$/, ""), "adding a sound file");
     status(`Added "${c.name}" at the playhead. Drag it wherever you want.`);
   }catch(err){ status("Couldn't read that file. Try an MP3, WAV or M4A.", "err"); }
 };
@@ -737,33 +793,33 @@ async function saveNow(){
     const tx = db.transaction(["song", "audio"], "readwrite");
     const song = tx.objectStore("song"), audio = tx.objectStore("audio");
     const ids = new Set(snap.map(c => c.id));
-    for (const id of [...savedAudio]) if (!ids.has(id)){ audio.delete(id); savedAudio.delete(id); }
-    for (const c of snap) if (!savedAudio.has(c.id)){
+    for (const id of [...savedAudio.keys()]) if (!ids.has(id)){ audio.delete(id); savedAudio.delete(id); }
+    for (const c of snap) if (savedAudio.get(c.id) !== c.buffer){
       audio.put({sampleRate: c.buffer.sampleRate, channels: [...Array(c.buffer.numberOfChannels)].map((_, i) => c.buffer.getChannelData(i))}, c.id);
-      savedAudio.add(c.id);
+      savedAudio.set(c.id, c.buffer);
     }
     song.put({v: 1, bpm, latencyMs, nextId, clips: snap.map(c => ({id: c.id, name: c.name, color: c.color, start: c.start, lane: c.lane, vol: c.vol, muted: c.muted, off: c.off, len: c.len}))}, "current");
     await txDone(tx);
     saveState("✓ Saved on this device");
     if (!persistAsked){ persistAsked = true; try{ navigator.storage?.persist?.(); }catch(e){} }   // ask the browser not to clear it
   }catch(e){
-    savedAudio = new Set();
+    savedAudio = new Map();
     saveState("⚠ Couldn't save on this device (it may be full). Press “Save song as WAV” to keep your song.", true);
   }
 }
 async function continueSong(){
   const meta = pendingSong; if (!meta) return;
-  ensureCtx();
+  endGlueMode(); ensureCtx();
   try{
     const store = db.transaction("audio").objectStore("audio");
     const rows = await Promise.all(meta.clips.map(m => reqP(store.get(m.id))));
-    clips = []; savedAudio = new Set();
+    clips = []; savedAudio = new Map(); undoStack.length = redoStack.length = 0;
     meta.clips.forEach((m, i) => {
       const a = rows[i]; if (!a) return;                     // skip a part whose sound is missing
       const buffer = ctx.createBuffer(a.channels.length, a.channels[0].length, a.sampleRate);
       a.channels.forEach((ch, k) => buffer.copyToChannel(ch, k));
       const c = {id: m.id, name: m.name, color: m.color, buffer, start: m.start, lane: m.lane, vol: m.vol, muted: m.muted, off: m.off || 0, len: m.len || buffer.duration};
-      c.gain = ctx.createGain(); c.gain.connect(master); clips.push(c); updateGain(c); savedAudio.add(c.id);
+      c.gain = ctx.createGain(); c.gain.connect(master); clips.push(c); updateGain(c); savedAudio.set(c.id, buffer);
     });
     nextId = Math.max(meta.nextId || 1, ...clips.map(c => c.id + 1));
     bpm = meta.bpm || 100; $("bpm").textContent = bpm;
@@ -785,7 +841,9 @@ async function newSong(){
     if (db){ const tx = db.transaction(["song", "audio"], "readwrite"); tx.objectStore("song").clear(); tx.objectStore("audio").clear(); await txDone(tx); }
   }catch(e){ status("Couldn't clear the saved song. Try again.", "err"); return; }
   clips.forEach(c => { try{ c.gain.disconnect(); }catch(e){} });
-  resetDelete(); clips = []; savedAudio = new Set(); selected = null; pos = 0; nextId = 1;
+  endGlueMode();
+  if (clips.length) pushUndo("new song");
+  resetDelete(); clips = []; savedAudio = new Map(); selected = null; pos = 0; nextId = 1;
   pendingSong = null; if (db) saveReady = true; $("resume").style.display = "none";
   $("timeline").scrollLeft = 0; select(null); render();
   if (db) saveState("✓ Saved on this device");
@@ -821,8 +879,8 @@ addEventListener("pagehide", () => { if (saveTimer) saveNow(); });
 $("playBtn").onclick = () => state === "playing" ? stop() : play();
 $("recBtn").onclick = () => state === "recording" ? stop() : record();
 $("homeBtn").onclick = () => { pos = 0; $("timeline").scrollLeft = 0; render(); };
-$("bpmDown").onclick = () => { bpm = Math.max(40, bpm - 5); $("bpm").textContent = bpm; render(); changed(); };
-$("bpmUp").onclick = () => { bpm = Math.min(240, bpm + 5); $("bpm").textContent = bpm; render(); changed(); };
+$("bpmDown").onclick = () => { pushUndo("speed change"); bpm = Math.max(40, bpm - 5); $("bpm").textContent = bpm; render(); changed(); };
+$("bpmUp").onclick = () => { pushUndo("speed change"); bpm = Math.min(240, bpm + 5); $("bpm").textContent = bpm; render(); changed(); };
 const toggle = (id, get, set) => $(id).onclick = e => { set(!get()); e.currentTarget.classList.toggle("on", get()); e.currentTarget.textContent = get() ? "On" : "Off"; };
 toggle("clickBtn", () => clickOn, v => clickOn = v);
 toggle("countBtn", () => countOn, v => countOn = v);
@@ -831,6 +889,8 @@ $("zoomIn").onclick = () => { pps = Math.min(400, pps * 1.5); render(); };
 $("zoomOut").onclick = () => { pps = Math.max(10, pps / 1.5); render(); };
 $("lat").oninput = e => { latencyMs = +e.target.value; $("latVal").textContent = latencyMs + " ms"; changed(); };
 $("exportBtn").onclick = exportMix;
+$("undoBtn").onclick = undo;
+$("redoBtn").onclick = redo;
 $("moreBtn").onclick = () => {
   const open = $("more").style.display === "none";
   $("more").style.display = open ? "flex" : "none";
@@ -842,7 +902,9 @@ document.addEventListener("keyup", e => {   // stop a focused button from also "
   if (e.code === "Space" && e.target.tagName !== "INPUT") e.preventDefault();
 });
 document.addEventListener("keydown", e => {
+  if (e.key === "Escape") cancelGlue("Glue cancelled.");
   if (e.target.tagName === "INPUT") return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z"){ e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (e.code === "Space"){ e.preventDefault(); if (!e.repeat) state === "idle" ? play() : stop(); }
   if ((e.key === "Delete" || e.key === "Backspace") && selected && state === "idle") $("delBtn").click();
 });
