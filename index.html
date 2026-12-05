@@ -83,7 +83,9 @@ h1{font-size:24px;margin:0 0 4px}
 .clip.dragging{cursor:grabbing;opacity:.85;z-index:5}
 .clip.muted{opacity:.35}
 .clip canvas{position:absolute;inset:0;width:100%;height:100%}
-.th{position:absolute;top:0;bottom:0;width:min(28px,35%);background:rgba(255,255,255,.88);color:#333;font-weight:800;display:grid;place-items:center;cursor:ew-resize;touch-action:none;z-index:3}
+.busy .th{display:none}
+.clip.sel .cname{left:30px}
+.th{position:absolute;top:0;bottom:0;width:min(24px,30%);background:rgba(255,255,255,.8);color:#333;font-weight:800;display:grid;place-items:center;cursor:ew-resize;touch-action:none;z-index:3}
 .th.l{left:0}.th.r{right:0}
 .clip .cname{position:absolute;left:8px;top:4px;font-size:13px;font-weight:800;color:#111;text-shadow:0 0 3px rgba(255,255,255,.4);white-space:nowrap}
 #scrollRow{display:flex;align-items:center;gap:12px;background:var(--panel);border-radius:14px;padding:4px 14px;margin-top:8px;color:var(--dim);font-size:14px;font-weight:700;white-space:nowrap}
@@ -123,12 +125,12 @@ h1{font-size:24px;margin:0 0 4px}
 <div class="bottom">
   <div class="card">
     <h2>Selected part</h2>
-    <div id="selEmpty">Click a part on the timeline to name it, color it, or change its volume.</div>
+    <div id="selEmpty">Click a part on the timeline to name it, color it, change its volume, or trim it.</div>
     <div id="selBox" style="display:none">
-      <div class="row"><input id="selName" aria-label="Part name"><button id="muteBtn">🔇 Mute</button><button id="dupBtn">⧉ Copy</button><button id="trimBtn">✂ Trim</button><button id="delBtn">🗑 Delete</button></div>
-      <div class="row" id="trimBar" style="display:none;margin-top:8px"><span style="flex:1;min-width:200px">✂ Drag the white handles on the edges of the part to cut off the start or the end.</span><button id="trimDone" style="background:var(--play);color:#06210f;border-color:var(--play)">✓ Done</button><button id="trimCancel">Cancel</button></div>
+      <div class="row"><input id="selName" aria-label="Part name"><button id="muteBtn">🔇 Mute</button><button id="dupBtn">⧉ Copy</button><button id="delBtn">🗑 Delete</button></div>
+      <p style="margin:8px 0 0">✂ To trim a part, drag the white handles on its left or right edge. Nothing is lost: drag them back out any time.</p>
       <div class="swatches" id="swatches"></div>
-      <div class="row"><span style="font-size:14px;color:var(--dim)">Volume</span><input id="selVol" type="range" min="0" max="1.5" step="0.01"></div>
+      <div class="row"><span style="font-size:14px;color:var(--dim)">Volume</span><input id="selVol" type="range" min="0" max="1.5" step="0.01"><b id="volVal" style="min-width:48px;text-align:right">100%</b></div>
     </div>
   </div>
   <div class="card">
@@ -151,7 +153,6 @@ let pos = 0;               // playhead position (seconds)
 let state = "idle", startPos = 0, recLane = 0;
 let t0 = 0, sources = [], clickTimer = null, raf = null, endTimer = null;
 let recChunks = [], recFirstTime = null;
-let trimming = null;      // {c, off, len, start} while the Trim handles are showing
 const MIN_PART = 0.2;      // a part can't be trimmed shorter than this (seconds)
 let db = null, saveReady = false, saveTimer = null, pendingSong = null, savedAudio = new Set(), persistAsked = false;
 
@@ -248,11 +249,7 @@ function render(){
     c.el = el;
     placeClip(c); drawWave(c);
     el.addEventListener("pointerdown", e => startDrag(e, c));
-    if (trimming && trimming.c === c){
-      el.insertAdjacentHTML("beforeend", '<div class="th l" aria-label="Cut the start">⋮</div><div class="th r" aria-label="Cut the end">⋮</div>');
-      el.querySelector(".th.l").addEventListener("pointerdown", e => trimDrag(e, "l"));
-      el.querySelector(".th.r").addEventListener("pointerdown", e => trimDrag(e, "r"));
-    }
+    if (c === selected) addHandles(c);
   });
   placePlayhead();
   refreshButtons();
@@ -276,10 +273,12 @@ function drawWave(c){
   const data = c.buffer.getChannelData(0), sr = c.buffer.sampleRate, i0 = Math.floor(c.off * sr);
   const step = Math.max(1, Math.floor(Math.max(1, Math.floor(c.len * sr)) / w));
   g.fillStyle = "rgba(0,0,0,.45)";
+  let pk = 0.001;                     // loudest point of this part, so the picture shows volume changes clearly
+  for (let j = 0; j < Math.floor(c.len * sr); j += 8) pk = Math.max(pk, Math.abs(data[i0 + j] || 0));
   for (let x = 0; x < w; x++){
     let mx = 0; const s = i0 + x*step;
     for (let j = 0; j < step; j += 8) mx = Math.max(mx, Math.abs(data[s+j] || 0));
-    const bh = Math.max(1, Math.min(1, mx) * (h - 22));
+    const bh = Math.max(1, Math.min(1, (mx / pk) * c.vol / 1.5) * (h - 22));   // taller = louder (slider goes to 150%)
     g.fillRect(x, 18 + (h - 18 - bh)/2, 1, bh);
   }
 }
@@ -289,7 +288,6 @@ function placePlayhead(t = pos){ $("playhead").style.left = (t * pps) + "px"; $(
 let drag = null;
 function startDrag(e, c){
   e.stopPropagation();
-  if (trimming) return;            // while trimming, only the white handles do anything
   select(c);
   if (state !== "idle") return;
   drag = {c, x: e.clientX, y: e.clientY, start: c.start, lane: c.lane, moved: false};
@@ -313,26 +311,17 @@ function startDrag(e, c){
   c.el.onpointerup = c.el.onpointercancel = finish;   // cancel = iPad took the touch away; keep the part where it is
 }
 
-/* ---------- trimming (cut the start / end of a part; the recording itself is never changed) ---------- */
-function startTrim(){
-  if (!selected || state !== "idle") return;
-  const c = selected;
-  trimming = {c, off: c.off, len: c.len, start: c.start};
-  $("trimBar").style.display = "flex";
-  status("Trimming “" + c.name + "”. Drag the white handles, then press ✓ Done.");
-  render();
+/* ---------- trimming: the selected part always has two white handles (the recording itself is never changed) ---------- */
+function addHandles(c){
+  if (c.el.querySelector(".th")) return;
+  c.el.insertAdjacentHTML("beforeend", '<div class="th l" aria-label="Cut the start">⋮</div><div class="th r" aria-label="Cut the end">⋮</div>');
+  c.el.querySelector(".th.l").addEventListener("pointerdown", e => trimDrag(e, c, "l"));
+  c.el.querySelector(".th.r").addEventListener("pointerdown", e => trimDrag(e, c, "r"));
 }
-function endTrim(keep){
-  const t = trimming; if (!t) return;
-  if (!keep){ t.c.off = t.off; t.c.len = t.len; t.c.start = t.start; }
-  trimming = null; $("trimBar").style.display = "none";
-  render(); select(t.c);
-  if (keep){ changed(); status("Trimmed “" + t.c.name + "”. You can press ✂ Trim again to bring back anything you cut."); }
-  else status(DEFAULT_MSG);
-}
-function trimDrag(e, side){
+function trimDrag(e, c, side){
   e.stopPropagation(); e.preventDefault();
-  const c = trimming.c, h = e.currentTarget, o = {x: e.clientX, off: c.off, len: c.len, start: c.start};
+  if (state !== "idle") return;
+  const h = e.currentTarget, o = {x: e.clientX, off: c.off, len: c.len, start: c.start};
   h.setPointerCapture(e.pointerId);
   h.onpointermove = ev => {
     let dt = (ev.clientX - o.x) / pps;
@@ -345,11 +334,11 @@ function trimDrag(e, side){
     }
     placeClip(c); drawWave(c);
   };
-  h.onpointerup = h.onpointercancel = () => { h.onpointermove = h.onpointerup = h.onpointercancel = null; };
+  h.onpointerup = h.onpointercancel = () => {
+    h.onpointermove = h.onpointerup = h.onpointercancel = null;
+    if (c.off !== o.off || c.len !== o.len) changed();
+  };
 }
-$("trimBtn").onclick = startTrim;
-$("trimDone").onclick = () => endTrim(true);
-$("trimCancel").onclick = () => endTrim(false);
 
 /* timeline click -> move playhead */
 function movePlayhead(clientX){
@@ -359,7 +348,7 @@ function movePlayhead(clientX){
 }
 let tap = null;
 $("timeline").addEventListener("pointerdown", e => {
-  if (e.target.closest(".clip") || state !== "idle" || trimming) return;
+  if (e.target.closest(".clip") || state !== "idle") return;
   if (e.pointerType === "touch"){ tap = {x: e.clientX, y: e.clientY, scroll: $("timeline").scrollLeft}; return; } // wait: might be a swipe
   movePlayhead(e.clientX);
 });
@@ -376,12 +365,13 @@ function select(c){
   if (c !== selected) resetDelete();
   selected = c;
   document.querySelectorAll(".clip").forEach(el => el.classList.remove("sel"));
-  if (c?.el) c.el.classList.add("sel");
+  document.querySelectorAll(".th").forEach(h => h.remove());
+  if (c?.el){ c.el.classList.add("sel"); addHandles(c); }
   $("selEmpty").style.display = c ? "none" : "block";
   $("selBox").style.display = c ? "block" : "none";
   if (!c) return;
   $("selName").value = c.name;
-  $("selVol").value = c.vol;
+  $("selVol").value = c.vol; $("volVal").textContent = Math.round(c.vol * 100) + "%";
   $("muteBtn").textContent = c.muted ? "🔈 Unmute" : "🔇 Mute";
   $("swatches").innerHTML = "";
   COLORS.forEach(col => {
@@ -392,7 +382,7 @@ function select(c){
   });
 }
 $("selName").oninput = e => { if (selected){ selected.name = e.target.value; selected.el.querySelector(".cname").textContent = selected.name; changed(); } };
-$("selVol").oninput = e => { if (selected){ selected.vol = +e.target.value; updateGain(selected); changed(); } };
+$("selVol").oninput = e => { if (selected){ selected.vol = +e.target.value; updateGain(selected); $("volVal").textContent = Math.round(selected.vol * 100) + "%"; drawWave(selected); changed(); } };
 $("muteBtn").onclick = () => { if (!selected) return; selected.muted = !selected.muted; updateGain(selected); render(); select(selected); changed(); };
 $("dupBtn").onclick = () => {
   if (!selected || state !== "idle") return;
@@ -524,8 +514,8 @@ function refreshButtons(){
   $("recBtn").textContent = state === "recording" ? "■ Stop" : "🔴 Record";
   $("recBtn").classList.toggle("on", state === "recording");
   $("recBtn").disabled = state === "playing";
-  ["homeBtn","exportBtn","addFileBtn","dupBtn","delBtn","bpmDown","bpmUp","newSongBtn","startNewBtn","continueBtn","trimBtn"].forEach(id => $(id).disabled = busy);
-  if (trimming) ["recBtn","exportBtn","addFileBtn","dupBtn","delBtn","bpmDown","bpmUp","newSongBtn","startNewBtn","trimBtn","muteBtn"].forEach(id => $(id).disabled = true);
+  ["homeBtn","exportBtn","addFileBtn","dupBtn","delBtn","bpmDown","bpmUp","newSongBtn","startNewBtn","continueBtn"].forEach(id => $(id).disabled = busy);
+  document.body.classList.toggle("busy", busy);   // hides the trim handles while playing or recording
   if (pendingSong){ $("recBtn").disabled = true; $("addFileBtn").disabled = true; }   // choose Continue or New first, so nothing saved gets overwritten
 }
 
