@@ -59,3 +59,12 @@ The son wanted to record music by layering parts, but GarageBand was too complic
 - Keep the UI simple enough for a kid. If a feature adds a control, ask whether it can be made automatic instead.
 - Make small, testable changes. Commit with clear messages and push so the live site updates.
 - When unsure what he'd want, ask James rather than guess.
+
+## iPad / layout notes (added 2026-12-05)
+
+- The page is one screen: header, controls, timeline (takes all spare height; empty rows fill it), "Move along the song" slider, then a compact bottom strip. Tests in `tests/layout.spec.js` check there is no up/down scrolling on Mac and iPad sizes.
+- Mic is opened only while recording and closed afterwards (no mic light, normal playback volume); it is replaced if unplugged. `navigator.audioSession` is set to "playback" normally and "play-and-record" while recording.
+- Audio interruptions (call, Siri, screen lock, app hidden) stop playback/recording with a clear message. A `DynamicsCompressor` limits the live mix; the WAV export turns the whole song down if it would clip.
+- On touch screens, saving shows a green button that opens the share sheet (Save to Files) with the WAV, falling back to a normal download.
+- Home Screen files: `manifest.webmanifest`, `icons/` (made locally, not downloaded). Try-out steps for Jim: `docs/ipad-test-checklist.md`.
+- Still unverified on a real iPad: Safari's `playbackTime` handling (there is a clock fallback), the share sheet, touch dragging.
