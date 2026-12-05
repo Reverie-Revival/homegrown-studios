@@ -24,6 +24,7 @@ The son wanted to record music by layering parts, but GarageBand was too complic
 - Timeline with a bar/beat ruler, rows ("lanes"), and a playhead. Click the timeline to move the playhead.
 - 🔴 Record at the playhead: count-in, existing parts play along, a new part lands in the first free row.
 - Parts can be dragged left/right (snap to beat, toggleable) and up/down between rows.
+- A "Move along the song" slider under the timeline scrolls left/right (always visible, finger-sized); it grows as the song gets longer.
 - Selected-part panel: name, 8 color swatches, volume, Mute, Copy (duplicate right after), Delete.
 - Play/Stop (spacebar too), ⏮ Start, BPM, Metronome on/off, Count-in on/off, Zoom.
 - Mic level meter; "Timing fix" latency slider (shifts new recordings earlier).
