@@ -25,7 +25,7 @@ The son wanted to record music by layering parts, but GarageBand was too complic
 - 🔴 Record at the playhead: count-in, existing parts play along, a new part lands in the first free row.
 - Parts can be dragged left/right (snap to beat, toggleable) and up/down between rows.
 - A "Move along the song" slider under the timeline scrolls left/right (always visible, finger-sized); it grows as the song gets longer.
-- Selected-part panel: name, 8 color swatches, volume, Mute, Copy (duplicate right after), Delete.
+- Selected-part panel: name, 8 color swatches, volume, Mute, Copy (duplicate right after), ✂ Trim, Delete.
 - Main bar: Play/Stop (spacebar too), ⏮ Start, BPM, and a "⚙ More settings" button. Behind it (hidden by default): Metronome, Count-in, Snap to beat, Zoom, mic meter and the Timing fix slider.
 - 📂 Add a sound file (decodes MP3/WAV/M4A into a part).
 - Autosave to the device (IndexedDB): after every change; on open, "Continue your song" or "Start a new song" (asks Sure?); a "New song" button (asks Sure?) in the Sounds card.
@@ -35,7 +35,7 @@ The son wanted to record music by layering parts, but GarageBand was too complic
 ## Known gaps / likely next steps
 
 - Songs now save themselves on the device (IndexedDB, one song per device). Not yet tested on a real iPad (Safari may clear site data after a week of non-use unless the app is on the Home Screen). Multiple named songs would be a later step.
-- No trimming/splitting of parts yet.
+- Trimming exists (✂ Trim: drag white handles, Done/Cancel, non-destructive). No splitting a part in two yet.
 - Not yet tested on a real iPad (touch dragging, iOS mic routing, Safari audio quirks).
 - ScriptProcessorNode is deprecated; consider moving to an AudioWorklet once things are stable.
 - The latency slider is manual; an automatic calibration ("clap test" or loopback) would help.
