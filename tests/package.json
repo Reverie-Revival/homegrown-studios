@@ -1,0 +1,11 @@
+{
+  "name": "homegrown-studios-tests",
+  "private": true,
+  "description": "Automated click-through tests for Homegrown Studios (kept separate from the app)",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
+  }
+}

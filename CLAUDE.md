@@ -50,6 +50,7 @@ The son wanted to record music by layering parts, but GarageBand was too complic
 
 - **Pure client-side HTML/CSS/JS**, no build step, no framework, no server. Everything runs in the browser.
 - **Hosting**: GitHub Pages from `Reverie-Revival/homegrown-studios` (public repo; Pages requires it on the free plan). The mic requires HTTPS, which Pages provides.
+- **Running the tests**: `cd tests && PATH=~/.local/node/bin:$PATH npx playwright test` (Node 22 lives in `~/.local/node`, no Homebrew; first time only: `npm install` then `npx playwright install chromium`). Tests are in `tests/*.spec.js` and serve the app on localhost:8123 themselves.
 - **Testing**: Playwright with Chromium's fake mic (`--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`) for automated click-through tests. Always confirm by hand on the iPad before calling an iPad feature done.
 
 ## Working agreements
