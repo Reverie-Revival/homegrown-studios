@@ -10,7 +10,7 @@ For the app feel: Share → Add to Home Screen, then open it from the Home Scree
 5. **Drag a part** left/right and to another row with a finger. Swipe the empty timeline: it should scroll, not jump the playhead.
 6. **Trim:** tap a part, drag a white handle on its edge.
 7. **Volume:** slide it; the picture on the part should grow/shrink.
-8. **Cut and glue:** tap a part, tap it again where you want to cut, tap the ✂ on it. Then press 🔗 Glue and tap the other piece to join them back. Try ↩ Undo too.
+8. **Cut and glue:** tap a part, tap it again where you want to cut, tap the ✂ on it. Then press 🔗 Glue to join the piece back to the one beside it. Try ↩ Undo too.
 9. **Move along the song:** drag the bar under the timeline.
 10. **Close and reopen** the app: "Continue your song" should bring it back.
 11. **Save song as WAV:** tap it, tap the green button, choose Save to Files. Does the file play?

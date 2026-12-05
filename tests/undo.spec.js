@@ -106,7 +106,6 @@ test('undo takes back a cut and a glue, and the sound comes back too', async ({ 
   await page.locator('#dupBtn').click();                                   // two parts, then merge them
   await tapPart(page, 0, 0.5);
   await page.locator('#glueBtn').click();
-  await tapPart(page, 1, 0.5);
   await expect(page.locator('.clip')).toHaveCount(1);
   await page.locator('#undoBtn').click();                                  // un-glue
   await expect(page.locator('.clip')).toHaveCount(2);
@@ -124,7 +123,6 @@ test('an undone glue stays undone after closing the page (the old sound is saved
   await page.locator('#dupBtn').click();
   await tapPart(page, 0, 0.5);
   await page.locator('#glueBtn').click();
-  await tapPart(page, 1, 0.5);
   await expect(page.locator('.clip')).toHaveCount(1);
   await expect(page.locator('#saveState')).toHaveText('✓ Saved on this device');
   await page.locator('#undoBtn').click();

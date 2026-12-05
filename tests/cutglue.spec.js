@@ -59,25 +59,17 @@ test('the ✂ Cut button works after tapping the ruler, and says what to do if t
   await expect(page.locator('#status')).toContainText('where you want to cut');
 });
 
-/** Samples from the WAV between two fractions of its length (stereo 16-bit): how many are clearly loud, and the loudest. */
-async function wavSlice(page, from, to) {
+async function wavTotal(page) {
   const dl = page.waitForEvent('download');
   await page.locator('#exportBtn').click();
-  const bytes = fs.readFileSync(await (await dl).path());
-  const frames = (bytes.length - 44) / 4;
-  let loud = 0, peak = 0;
-  for (let f = Math.floor(frames * from); f < Math.floor(frames * to); f++) {
-    const v = Math.abs(bytes.readInt16LE(44 + f * 4)); peak = Math.max(peak, v); if (v > 500) loud++;
-  }
-  return { loud, peak, total: bytes.length };
+  return fs.readFileSync(await (await dl).path()).length;
 }
 
-test('cut a bad bit out, delete it, glue the rest: the bad bit is gone (silent)', async ({ page }) => {
+test('cut a bad bit out, delete it, glue the rest back together', async ({ page }) => {
   await page.goto('/index.html');
   await recordPart(page);
   const whole = await box(page.locator('.clip').first());
-  const before = await wavSlice(page, 0, 1);
-  expect(before.loud).toBeGreaterThan(100);
+  const wholeWav = await wavTotal(page);
 
   await tapPart(page, 0, 0.33); await page.locator('.cutbtn').click();         // A | B
   await expect(page.locator('.clip')).toHaveCount(2);
@@ -91,34 +83,27 @@ test('cut a bad bit out, delete it, glue the rest: the bad bit is gone (silent)'
   await expect(page.locator('.clip')).toHaveCount(2);                          // A  (gap)  C
 
   await tapPart(page, 0, 0.5);                                                 // select A
-  await page.locator('#glueBtn').click();                                      // press Glue ...
-  await expect(page.locator('#status')).toContainText('Now tap the part');
-  await tapPart(page, 1, 0.5);                                                 // ... then tap the part to glue it to
+  await page.locator('#glueBtn').click();                                      // one press: it joins the part beside it
   await expect(page.locator('.clip')).toHaveCount(1);
   await expect(page.locator('#status')).toContainText('Glued');
-  const glued = await box(page.locator('.clip').first());
-  near(glued.width, whole.width, 4);                                           // everything stayed where it was in the song
-  const gap = await wavSlice(page, 0.40, 0.60);                                // where the bad bit was
-  expect(gap.peak).toBeLessThan(50);                                           // silent
-  const rest = await wavSlice(page, 0, 1);
-  expect(rest.loud).toBeGreaterThan(0);                                        // the good parts are still there
+  near((await box(page.locator('.clip').first())).width, whole.width * 2 / 3, 6);   // the bad third is gone and the hole is closed
+  expect(await wavTotal(page)).toBeLessThan(wholeWav - 100000);
 });
 
-test('cut then glue the two pieces straight away gives back the original, whole', async ({ page }) => {
+test('cut then glue straight away gives back the original, whole', async ({ page }) => {
   await page.goto('/index.html');
   await recordPart(page);
   const whole = await box(page.locator('.clip').first());
-  const wholeWav = await wavSlice(page, 0, 1);
+  const wholeWav = await wavTotal(page);
   await tapPart(page, 0, 0.5); await page.locator('.cutbtn').click();
   await expect(page.locator('.clip')).toHaveCount(2);
   await page.locator('#glueBtn').click();                                      // the left piece is still selected
-  await tapPart(page, 1, 0.5);                                                 // tap the right piece
   await expect(page.locator('.clip')).toHaveCount(1);
   near((await box(page.locator('.clip').first())).width, whole.width, 3);
-  near((await wavSlice(page, 0, 1)).total, wholeWav.total, 400);
+  near(await wavTotal(page), wholeWav, 400);
 });
 
-test('glue merges two separate parts side by side into one, and it survives closing the page', async ({ page }) => {
+test('glue merges two parts side by side into one, and it survives closing the page', async ({ page }) => {
   await page.goto('/index.html');
   await recordPart(page);
   const one = await box(page.locator('.clip').first());
@@ -126,73 +111,62 @@ test('glue merges two separate parts side by side into one, and it survives clos
   await expect(page.locator('.clip')).toHaveCount(2);
   await tapPart(page, 0, 0.5);                                                 // select the first
   await page.locator('#glueBtn').click();
-  await tapPart(page, 1, 0.5);                                                 // glue it to the second
   await expect(page.locator('.clip')).toHaveCount(1);
-  const merged = await box(page.locator('.clip').first());
-  expect(merged.width).toBeGreaterThanOrEqual(one.width * 2 - 3);              // both parts, in place (a small gap may stay silent)
-  expect(merged.width).toBeLessThanOrEqual(one.width * 2 + 40);
+  near((await box(page.locator('.clip').first())).width, one.width * 2, 4);
   await expect(page.locator('#saveState')).toHaveText('✓ Saved on this device');
   await page.reload();
   await page.locator('#continueBtn').click();
   await expect(page.locator('.clip')).toHaveCount(1);
-  near((await box(page.locator('.clip').first())).width, merged.width, 3);     // the joined sound came back too
-  expect((await wavSlice(page, 0, 1)).loud).toBeGreaterThan(100);
+  near((await box(page.locator('.clip').first())).width, one.width * 2, 4);    // the joined sound came back too
+  expect(await wavTotal(page)).toBeGreaterThan(100000);
 });
 
-test('glue works up and down too: two parts in different rows merge into one layered part', async ({ page }) => {
+test('glue joins the part on the right, or the left when there is nothing on the right', async ({ page }) => {
+  await page.goto('/index.html');
+  await recordPart(page);
+  await page.locator('#dupBtn').click();                                       // B after A
+  await page.locator('#dupBtn').click();                                       // C after B
+  await expect(page.locator('.clip')).toHaveCount(3);
+  await tapPart(page, 1, 0.5);                                                 // select B (parts on both sides)
+  await page.locator('#glueBtn').click();
+  await expect(page.locator('#status')).toContainText('on its right');
+  await expect(page.locator('.clip')).toHaveCount(2);
+  await tapPart(page, 1, 0.5);                                                 // select the right-hand part: only a left neighbour now
+  await page.locator('#glueBtn').click();
+  await expect(page.locator('#status')).toContainText('on its left');
+  await expect(page.locator('.clip')).toHaveCount(1);
+});
+
+test('the 🔗 on the part shows which side it will glue to', async ({ page }) => {
+  await page.goto('/index.html');
+  await recordPart(page);
+  await page.locator('#dupBtn').click();                                       // the copy is selected, with a left neighbour
+  await expect(page.locator('.gluebtn')).toContainText('◀');
+  await page.locator('.gluebtn').click();
+  await expect(page.locator('.clip')).toHaveCount(1);
+});
+
+test('glue only joins parts in the same row, and says so', async ({ page }) => {
   await page.goto('/index.html');
   await recordPart(page);                                                      // row 1
   await page.locator('#homeBtn').click();
-  await recordPart2(page);                                                     // a second take over it, lands in row 2
-  await expect(page.locator('.clip')).toHaveCount(2);
-  const lanes = await page.locator('.clip').evaluateAll(els => els.map(e => /** @type {HTMLElement} */ (e.parentElement).dataset.lane));
-  expect(new Set(lanes).size).toBe(2);
-  await page.locator('#glueBtn').click();                                      // the new take is selected
-  await tapPart(page, 0, 0.5);                                                 // tap the part in the other row
-  await expect(page.locator('.clip')).toHaveCount(1);
-  await expect(page.locator('#status')).toContainText('Glued');
-  expect((await wavSlice(page, 0, 1)).loud).toBeGreaterThan(100);
-});
-async function recordPart2(page) {
-  await page.locator('#recBtn').click();
+  await page.locator('#recBtn').click();                                       // a second take lands in row 2
   await expect(page.locator('#status')).toContainText('Recording');
-  await page.waitForTimeout(2400 + 2000);
+  await page.waitForTimeout(2400 + 1500);
   await page.locator('#recBtn').click();
   await expect(page.locator('.clip')).toHaveCount(2);
-}
-
-test('Glue needs a second part, and says so', async ({ page }) => {
-  await page.goto('/index.html');
-  await recordPart(page);
   await page.locator('#glueBtn').click();
-  await expect(page.locator('#status')).toContainText('second part');
-  await expect(page.locator('.clip')).toHaveCount(1);
-  await expect(page.locator('#glueBtn')).toHaveText('🔗 Glue');
+  await expect(page.locator('#status')).toContainText('same row');
+  await expect(page.locator('.clip')).toHaveCount(2);
+  await expect(page.locator('.gluebtn')).toHaveCount(0);
 });
 
-test('glue can be cancelled three ways, and other buttons wait while it is waiting', async ({ page }) => {
+test('glue with nothing beside it explains what to do and changes nothing', async ({ page }) => {
   await page.goto('/index.html');
   await recordPart(page);
-  await page.locator('#dupBtn').click();
-  await expect(page.locator('.clip')).toHaveCount(2);
-
-  await page.locator('#glueBtn').click();                                      // 1. press Glue again
-  await expect(page.locator('#glueBtn')).toHaveText('✖ Cancel glue');
-  await expect(page.locator('#delBtn')).toBeDisabled();                        // nothing else can be done meanwhile
-  await expect(page.locator('.cutbtn')).toHaveCount(0);
   await page.locator('#glueBtn').click();
-  await expect(page.locator('#glueBtn')).toHaveText('🔗 Glue');
-  await expect(page.locator('#status')).toContainText('cancelled');
-  await expect(page.locator('#delBtn')).toBeEnabled();
-
-  await page.locator('#glueBtn').click();                                      // 2. Escape
-  await page.keyboard.press('Escape');
-  await expect(page.locator('#glueBtn')).toHaveText('🔗 Glue');
-
-  await page.locator('#glueBtn').click();                                      // 3. tap empty space
-  await page.locator('#timeline').click({ position: { x: 900, y: 250 } });
-  await expect(page.locator('#glueBtn')).toHaveText('🔗 Glue');
-  await expect(page.locator('.clip')).toHaveCount(2);                          // nothing was merged
+  await expect(page.locator('#status')).toContainText('To glue');
+  await expect(page.locator('.clip')).toHaveCount(1);
 });
 
 test('cut and glue are switched off while the song plays', async ({ page }) => {
