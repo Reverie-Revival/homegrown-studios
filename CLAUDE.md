@@ -28,12 +28,13 @@ The son wanted to record music by layering parts, but GarageBand was too complic
 - Play/Stop (spacebar too), ⏮ Start, BPM, Metronome on/off, Count-in on/off, Zoom.
 - Mic level meter; "Timing fix" latency slider (shifts new recordings earlier).
 - 📂 Add a sound file (decodes MP3/WAV/M4A into a part).
+- Autosave to the device (IndexedDB): after every change; on open, "Continue your song" or "Start a new song" (asks Sure?); a "New song" button (asks Sure?) in the Sounds card.
 - 💾 Save song as WAV (offline mixdown, muted parts excluded).
 - Recording uses Web Audio: getUserMedia (echo cancellation, noise suppression and auto gain all off) → ScriptProcessorNode capture → trimmed to the downbeat using the AudioContext clock, plus the latency offset.
 
 ## Known gaps / likely next steps
 
-- Songs are not saved between sessions (in-memory only). Next: save projects per device in IndexedDB.
+- Songs now save themselves on the device (IndexedDB, one song per device). Not yet tested on a real iPad (Safari may clear site data after a week of non-use unless the app is on the Home Screen). Multiple named songs would be a later step.
 - No trimming/splitting of parts yet.
 - Not yet tested on a real iPad (touch dragging, iOS mic routing, Safari audio quirks).
 - ScriptProcessorNode is deprecated; consider moving to an AudioWorklet once things are stable.

@@ -10,6 +10,6 @@ A simple music recorder that runs in your web browser. Record a part, then recor
 2. Click the timeline where you want to start, then press **🔴 Record**. Wait for the 1-2-3-4, then play.
 3. Press **■ Stop**. Your recording becomes a colored block. Name it and pick a color.
 4. Drag blocks to move them around the song. Record more parts on top.
-5. Press **💾 Save song as WAV** before you close the page.
+5. Your song saves itself on this device. Next time, press **Continue your song**. Press **💾 Save song as WAV** to make a file you can keep or share.
 
 Made by a dad and his son.

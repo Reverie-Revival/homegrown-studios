@@ -40,6 +40,12 @@ h1{font-size:24px;margin:0 0 4px}
 <h1>🎸 Homegrown Studios</h1>
 <div id="status">Click the timeline to choose where to start, then press 🔴 Record. Drag any part to move it.</div>
 
+<div class="bar" id="resume" style="display:none">
+  <span id="resumeMsg" style="font-weight:700"></span>
+  <button id="continueBtn" class="onoff on" style="background:var(--play);border-color:var(--play);color:#06210f">▶ Continue your song</button>
+  <button id="startNewBtn">🆕 Start a new song</button>
+</div>
+
 <div class="bar">
   <button id="playBtn">▶ Play</button>
   <button id="recBtn">🔴 Record</button>
@@ -117,7 +123,8 @@ h1{font-size:24px;margin:0 0 4px}
     <h2>Sounds & saving</h2>
     <div class="row"><button id="addFileBtn">📂 Add a sound file</button><input id="fileIn" type="file" accept="audio/*"></div>
     <div class="row" style="margin-top:8px"><button id="exportBtn">💾 Save song as WAV</button><a id="exportLink" download="homegrown-song.wav">Click to save</a></div>
-    <p>Songs aren't kept when you close the page, so save first.</p>
+    <div class="row" style="margin-top:8px"><button id="newSongBtn">🆕 New song</button></div>
+    <p><b id="saveState">Checking this device…</b><br>Use “Save song as WAV” to make a file you can keep or share.</p>
   </div>
 </div>
 
@@ -132,6 +139,7 @@ let pos = 0;               // playhead position (seconds)
 let state = "idle", startPos = 0, recLane = 0;
 let t0 = 0, sources = [], clickTimer = null, raf = null, endTimer = null;
 let recChunks = [], recFirstTime = null;
+let db = null, saveReady = false, saveTimer = null, pendingSong = null, savedAudio = new Set(), persistAsked = false;
 
 const $ = id => document.getElementById(id);
 const DEFAULT_MSG = $("status").textContent;
@@ -182,7 +190,7 @@ function addClip(buffer, start, lane, name){
   nextId++;
   c.gain = ctx.createGain(); c.gain.connect(master);
   clips.push(c); updateGain(c);
-  select(c); render();
+  select(c); render(); changed();
   return c;
 }
 function updateGain(c){ if (c.gain) c.gain.gain.value = c.muted ? 0 : c.vol; }
@@ -272,7 +280,7 @@ function startDrag(e, c){
   const finish = () => {
     c.el.onpointermove = c.el.onpointerup = c.el.onpointercancel = null;
     if (c.pendingLane !== undefined){ c.lane = c.pendingLane; delete c.pendingLane; }
-    drag = null; render();
+    drag = null; render(); changed();
   };
   c.el.onpointerup = c.el.onpointercancel = finish;   // cancel = iPad took the touch away; keep the part where it is
 }
@@ -313,18 +321,18 @@ function select(c){
   COLORS.forEach(col => {
     const b = document.createElement("button");
     b.className = "sw" + (col === c.color ? " on" : ""); b.style.background = col; b.setAttribute("aria-label", "Color");
-    b.onclick = () => { c.color = col; render(); select(c); };
+    b.onclick = () => { c.color = col; render(); select(c); changed(); };
     $("swatches").appendChild(b);
   });
 }
-$("selName").oninput = e => { if (selected){ selected.name = e.target.value; selected.el.querySelector(".cname").textContent = selected.name; } };
-$("selVol").oninput = e => { if (selected){ selected.vol = +e.target.value; updateGain(selected); } };
-$("muteBtn").onclick = () => { if (!selected) return; selected.muted = !selected.muted; updateGain(selected); render(); select(selected); };
+$("selName").oninput = e => { if (selected){ selected.name = e.target.value; selected.el.querySelector(".cname").textContent = selected.name; changed(); } };
+$("selVol").oninput = e => { if (selected){ selected.vol = +e.target.value; updateGain(selected); changed(); } };
+$("muteBtn").onclick = () => { if (!selected) return; selected.muted = !selected.muted; updateGain(selected); render(); select(selected); changed(); };
 $("dupBtn").onclick = () => {
   if (!selected || state !== "idle") return;
   const s = selected, at = s.start + s.buffer.duration;
   const c = addClip(s.buffer, snapOn ? Math.ceil(at / spb() - 0.001) * spb() : at, s.lane, s.name);
-  c.color = s.color; c.vol = s.vol; updateGain(c); render(); select(c);
+  c.color = s.color; c.vol = s.vol; updateGain(c); render(); select(c); changed();
   status(`Copied "${s.name}" right after the original. Drag it wherever you want.`);
 };
 let delArmed = null, delTimer = null;   // which part "Sure?" is waiting on
@@ -338,7 +346,7 @@ $("delBtn").onclick = () => {
   if (delArmed === selected){
     clips = clips.filter(c => c !== selected);
     status(`"${selected.name}" deleted.`);
-    resetDelete(); select(null); render();
+    resetDelete(); select(null); render(); changed();
   } else { resetDelete(); delArmed = selected; b.classList.add("sure"); b.textContent = "Sure?"; delTimer = setTimeout(resetDelete, 2500); }
 };
 
@@ -450,7 +458,8 @@ function refreshButtons(){
   $("recBtn").textContent = state === "recording" ? "■ Stop" : "🔴 Record";
   $("recBtn").classList.toggle("on", state === "recording");
   $("recBtn").disabled = state === "playing";
-  ["homeBtn","exportBtn","addFileBtn","dupBtn","delBtn","bpmDown","bpmUp"].forEach(id => $(id).disabled = busy);
+  ["homeBtn","exportBtn","addFileBtn","dupBtn","delBtn","bpmDown","bpmUp","newSongBtn","startNewBtn","continueBtn"].forEach(id => $(id).disabled = busy);
+  if (pendingSong){ $("recBtn").disabled = true; $("addFileBtn").disabled = true; }   // choose Continue or New first, so nothing saved gets overwritten
 }
 
 /* ---------- files & export ---------- */
@@ -500,19 +509,117 @@ function toWav(buf){
   return new Blob([dv], {type:"audio/wav"});
 }
 
+/* ---------- keeping the song on this device (IndexedDB) ---------- */
+const reqP = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const txDone = tx => new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = tx.onabort = () => rej(tx.error); });
+function saveState(msg, bad){ $("saveState").textContent = msg; $("saveState").style.color = bad ? "var(--rec)" : ""; }
+function cantKeep(){
+  saveReady = false; pendingSong = null; $("resume").style.display = "none";
+  saveState("⚠ This browser can't keep songs here. Press “Save song as WAV” before you close the page.", true);
+  refreshButtons();
+}
+function changed(){            // call after any edit; saves a moment later
+  if (!saveReady) return;
+  saveState("Saving…"); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700);
+}
+async function saveNow(){
+  clearTimeout(saveTimer); saveTimer = null;
+  if (!db || !saveReady) return;
+  const snap = clips.slice();
+  try{
+    const tx = db.transaction(["song", "audio"], "readwrite");
+    const song = tx.objectStore("song"), audio = tx.objectStore("audio");
+    const ids = new Set(snap.map(c => c.id));
+    for (const id of [...savedAudio]) if (!ids.has(id)){ audio.delete(id); savedAudio.delete(id); }
+    for (const c of snap) if (!savedAudio.has(c.id)){
+      audio.put({sampleRate: c.buffer.sampleRate, channels: [...Array(c.buffer.numberOfChannels)].map((_, i) => c.buffer.getChannelData(i))}, c.id);
+      savedAudio.add(c.id);
+    }
+    song.put({v: 1, bpm, latencyMs, nextId, clips: snap.map(c => ({id: c.id, name: c.name, color: c.color, start: c.start, lane: c.lane, vol: c.vol, muted: c.muted}))}, "current");
+    await txDone(tx);
+    saveState("✓ Saved on this device");
+    if (!persistAsked){ persistAsked = true; try{ navigator.storage?.persist?.(); }catch(e){} }   // ask the browser not to clear it
+  }catch(e){
+    savedAudio = new Set();
+    saveState("⚠ Couldn't save on this device (it may be full). Press “Save song as WAV” to keep your song.", true);
+  }
+}
+async function continueSong(){
+  const meta = pendingSong; if (!meta) return;
+  ensureCtx();
+  try{
+    const store = db.transaction("audio").objectStore("audio");
+    const rows = await Promise.all(meta.clips.map(m => reqP(store.get(m.id))));
+    clips = []; savedAudio = new Set();
+    meta.clips.forEach((m, i) => {
+      const a = rows[i]; if (!a) return;                     // skip a part whose sound is missing
+      const buffer = ctx.createBuffer(a.channels.length, a.channels[0].length, a.sampleRate);
+      a.channels.forEach((ch, k) => buffer.copyToChannel(ch, k));
+      const c = {id: m.id, name: m.name, color: m.color, buffer, start: m.start, lane: m.lane, vol: m.vol, muted: m.muted};
+      c.gain = ctx.createGain(); c.gain.connect(master); clips.push(c); updateGain(c); savedAudio.add(c.id);
+    });
+    nextId = Math.max(meta.nextId || 1, ...clips.map(c => c.id + 1));
+    bpm = meta.bpm || 100; $("bpm").textContent = bpm;
+    latencyMs = meta.latencyMs || 0; $("lat").value = latencyMs; $("latVal").textContent = latencyMs + " ms";
+    pendingSong = null; saveReady = true; $("resume").style.display = "none";
+    pos = 0; select(null); render();
+    saveState("✓ Saved on this device");
+    status("Welcome back! Your song is ready. Press ▶ Play or 🔴 Record.");
+  }catch(e){ status("Couldn't open your saved song. It is still saved. Try again.", "err"); }
+}
+const askSure = (btn, label, go) => {            // two taps: "Sure?" then do it
+  if (btn.dataset.sure){ clearTimeout(btn._t); btn.dataset.sure = ""; btn.textContent = label; go(); return; }
+  btn.dataset.sure = "1"; btn.textContent = "Sure? This erases the song";
+  btn._t = setTimeout(() => { btn.dataset.sure = ""; btn.textContent = label; }, 3000);
+};
+async function newSong(){
+  if (state !== "idle") return;
+  try{
+    if (db){ const tx = db.transaction(["song", "audio"], "readwrite"); tx.objectStore("song").clear(); tx.objectStore("audio").clear(); await txDone(tx); }
+  }catch(e){ status("Couldn't clear the saved song. Try again.", "err"); return; }
+  clips.forEach(c => { try{ c.gain.disconnect(); }catch(e){} });
+  resetDelete(); clips = []; savedAudio = new Set(); selected = null; pos = 0; nextId = 1;
+  pendingSong = null; if (db) saveReady = true; $("resume").style.display = "none";
+  $("timeline").scrollLeft = 0; select(null); render();
+  if (db) saveState("✓ Saved on this device");
+  status("New song! " + DEFAULT_MSG);
+}
+$("continueBtn").onclick = continueSong;
+$("startNewBtn").onclick = e => askSure(e.currentTarget, "🆕 Start a new song", newSong);
+$("newSongBtn").onclick = e => askSure(e.currentTarget, "🆕 New song", newSong);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && saveTimer) saveNow(); });
+addEventListener("pagehide", () => { if (saveTimer) saveNow(); });
+(async () => {
+  try{
+    if (!window.indexedDB) throw new Error("no indexedDB");
+    db = await new Promise((res, rej) => {
+      const r = indexedDB.open("homegrown-studios", 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore("song"); r.result.createObjectStore("audio"); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    const meta = await reqP(db.transaction("song").objectStore("song").get("current"));
+    if (meta && meta.clips && meta.clips.length){
+      pendingSong = meta;
+      $("resumeMsg").textContent = `Your last song has ${meta.clips.length} part${meta.clips.length === 1 ? "" : "s"}.`;
+      $("resume").style.display = "flex"; refreshButtons();
+      saveState("Your saved song is waiting. Choose Continue or Start a new song.");
+    } else { saveReady = true; saveState("✓ Your song saves itself on this device"); }
+  }catch(e){ cantKeep(); }
+})();
+
 /* ---------- controls ---------- */
 $("playBtn").onclick = () => state === "playing" ? stop() : play();
 $("recBtn").onclick = () => state === "recording" ? stop() : record();
 $("homeBtn").onclick = () => { pos = 0; $("timeline").scrollLeft = 0; render(); };
-$("bpmDown").onclick = () => { bpm = Math.max(40, bpm - 5); $("bpm").textContent = bpm; render(); };
-$("bpmUp").onclick = () => { bpm = Math.min(240, bpm + 5); $("bpm").textContent = bpm; render(); };
+$("bpmDown").onclick = () => { bpm = Math.max(40, bpm - 5); $("bpm").textContent = bpm; render(); changed(); };
+$("bpmUp").onclick = () => { bpm = Math.min(240, bpm + 5); $("bpm").textContent = bpm; render(); changed(); };
 const toggle = (id, get, set) => $(id).onclick = e => { set(!get()); e.currentTarget.classList.toggle("on", get()); e.currentTarget.textContent = get() ? "On" : "Off"; };
 toggle("clickBtn", () => clickOn, v => clickOn = v);
 toggle("countBtn", () => countOn, v => countOn = v);
 toggle("snapBtn", () => snapOn, v => snapOn = v);
 $("zoomIn").onclick = () => { pps = Math.min(400, pps * 1.5); render(); };
 $("zoomOut").onclick = () => { pps = Math.max(10, pps / 1.5); render(); };
-$("lat").oninput = e => { latencyMs = +e.target.value; $("latVal").textContent = latencyMs + " ms"; };
+$("lat").oninput = e => { latencyMs = +e.target.value; $("latVal").textContent = latencyMs + " ms"; changed(); };
 $("exportBtn").onclick = exportMix;
 document.addEventListener("keyup", e => {   // stop a focused button from also "clicking" when Space is released
   if (e.code === "Space" && e.target.tagName !== "INPUT") e.preventDefault();
