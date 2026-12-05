@@ -97,7 +97,9 @@ h1{font-size:20px;margin:0;white-space:nowrap}
 .clip.dragging{cursor:grabbing;opacity:.85;z-index:5}
 .clip.muted{opacity:.35}
 .clip canvas{position:absolute;inset:0;width:100%;height:100%}
-.busy .th{display:none}
+.busy .th,.busy .cutbtn,.busy .gluebtn{display:none}
+.cutbtn{position:absolute;top:6px;width:36px;height:36px;min-height:0;min-width:0;padding:0;border-radius:50%;background:#fff;color:#d11;border:2px solid #d11;font-size:18px;z-index:4;cursor:pointer}
+.gluebtn{position:absolute;right:32px;top:6px;min-height:0;padding:5px 10px;border-radius:14px;background:#fff;color:#111;border:2px solid #111;font-size:13px;z-index:4;cursor:pointer}
 .clip.sel .cname{left:30px}
 .th{position:absolute;top:0;bottom:0;width:min(24px,30%);background:rgba(255,255,255,.8);color:#333;font-weight:800;display:grid;place-items:center;cursor:ew-resize;touch-action:none;z-index:3}
 .th.l{left:0}.th.r{right:0}
@@ -121,6 +123,7 @@ h1{font-size:20px;margin:0;white-space:nowrap}
 .hint{display:none}
 @media (min-height:900px){.hint{display:block}}
 .card p{margin:0;color:var(--dim);font-size:13px}
+#selBox .row button{padding:8px 11px}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .row input[type=range]{flex:1;min-width:120px;accent-color:var(--accent)}
 #selBox{display:flex;flex-direction:column;gap:6px}
@@ -144,12 +147,12 @@ h1{font-size:20px;margin:0;white-space:nowrap}
 <div class="bottom">
   <div class="card">
     <h2>Selected part</h2>
-    <div id="selEmpty">Click a part on the timeline to name it, color it, change its volume, or trim it.</div>
+    <div id="selEmpty">Click a part on the timeline to name it, color it, change its volume, trim it, cut it or glue it to another part.</div>
     <div id="selBox" style="display:none">
-      <div class="row"><input id="selName" aria-label="Part name"><button id="muteBtn">🔇 Mute</button><button id="dupBtn">⧉ Copy</button><button id="delBtn">🗑 Delete</button></div>
+      <div class="row"><input id="selName" aria-label="Part name"><button id="muteBtn">🔇 Mute</button><button id="dupBtn">⧉ Copy</button><button id="cutBtn" title="Cut the part in two where the white line is">✂ Cut</button><button id="glueBtn" title="Join this part to the next one in its row">🔗 Glue</button><button id="delBtn">🗑 Delete</button></div>
       <div class="line2"><div class="swatches" id="swatches"></div>
         <div class="row"><span style="font-size:14px;color:var(--dim)">Volume</span><input id="selVol" type="range" min="0" max="1.5" step="0.01"><b id="volVal" style="min-width:48px;text-align:right">100%</b></div></div>
-      <p class="hint">✂ To trim a part, drag the white handles on its left or right edge. Nothing is lost: drag them back out any time.</p>
+      <p class="hint">Trim: drag the white handles on the part's edges. Cut: tap the part where you want to cut, then tap ✂. Glue: 🔗 joins it to the next part in its row. Nothing is lost when you trim: drag the handles back out.</p>
     </div>
   </div>
   <div class="card">
@@ -310,6 +313,7 @@ function render(){
   placePlayhead();
   refreshButtons();
   syncScrollBar();
+  updateCutMarks();
 }
 function syncScrollBar(){          // keep the "Move along the song" bar matched to the timeline
   const tl = $("timeline"), bar = $("scrollBar"), max = Math.max(0, tl.scrollWidth - tl.clientWidth);
@@ -346,6 +350,7 @@ function placePlayhead(t = pos){ $("playhead").style.left = (t * pps) + "px"; $(
 let drag = null;
 function startDrag(e, c){
   e.stopPropagation();
+  const wasSelected = selected === c;
   select(c);
   if (state !== "idle") return;
   drag = {c, x: e.clientX, y: e.clientY, start: c.start, lane: c.lane, moved: false};
@@ -361,10 +366,13 @@ function startDrag(e, c){
     c.pendingLane = newLane;
     placeClip(c);
   };
-  const finish = () => {
+  const finish = ev => {
     c.el.onpointermove = c.el.onpointerup = c.el.onpointercancel = null;
     if (c.pendingLane !== undefined){ c.lane = c.pendingLane; delete c.pendingLane; }
-    drag = null; render(); changed();
+    const tapped = !drag.moved && wasSelected && ev && ev.type === "pointerup";
+    drag = null;
+    if (tapped){ pos = Math.max(0, (ev.clientX - $("inner").getBoundingClientRect().left) / pps); }   // tap the selected card = put the cut line there
+    render(); changed();
   };
   c.el.onpointerup = c.el.onpointercancel = finish;   // cancel = iPad took the touch away; keep the part where it is
 }
@@ -398,23 +406,91 @@ function trimDrag(e, c, side){
   };
 }
 
+/* ---------- cut and glue ---------- */
+function newClip(props){
+  const c = Object.assign({id: nextId++, muted: false, vol: 1}, props);
+  c.gain = ctx.createGain(); c.gain.connect(master); clips.push(c); updateGain(c);
+  return c;
+}
+function cutSelected(){          // cut the selected part in two at the playhead
+  const c = selected; if (!c || state !== "idle") return;
+  const left = pos - c.start, right = c.start + c.len - pos;
+  if (left < MIN_PART || right < MIN_PART){ status("Tap on the part where you want to cut (not right at an edge), then press ✂ Cut."); return; }
+  newClip({name: c.name + " (cut)", color: c.color, buffer: c.buffer, start: pos, lane: c.lane, vol: c.vol, muted: c.muted, off: c.off + left, len: right});
+  c.len = left;
+  render(); select(c); changed();
+  status(`Cut “${c.name}” in two. Drag the pieces apart, 🗑 Delete the piece you don't want, then press 🔗 Glue to join the rest.`);
+}
+function nextInRow(a){           // the closest part to the right of this one in the same row
+  let best = null;
+  clips.forEach(c => { if (c !== a && c.lane === a.lane && c.start >= a.start - 1e-6 && (!best || c.start < best.start)) best = c; });
+  return best;
+}
+function glueSelected(){         // stick the next part in the row onto the end of the selected one, as one part
+  const a = selected; if (!a || state !== "idle") return;
+  const b = nextInRow(a);
+  if (!b){ status("To glue, put another part to the right of this one in the same row, then press 🔗 Glue."); return; }
+  const sameRecording = a.buffer === b.buffer && Math.abs(b.off - (a.off + a.len)) < 0.002 && a.vol === b.vol && a.muted === b.muted;
+  if (sameRecording){ a.len += b.len; }                       // two halves of one recording: just join them back, nothing lost
+  else {
+    const sr = a.buffer.sampleRate, la = Math.round(a.len * sr), lb = Math.round(b.len * sr);
+    const channels = Math.max(a.buffer.numberOfChannels, b.buffer.numberOfChannels), both = a.muted && b.muted;
+    const out = ctx.createBuffer(channels, la + lb, sr);
+    const gainOf = c => both ? c.vol : (c.muted ? 0 : c.vol);   // volumes are baked in, so the glued part keeps what you hear
+    const copy = (c, k, dst, at, n) => {
+      const src = c.buffer.getChannelData(Math.min(k, c.buffer.numberOfChannels - 1)), rate = c.buffer.sampleRate / sr, g = gainOf(c), base = c.off * c.buffer.sampleRate;
+      for (let i = 0; i < n; i++){
+        const x = base + i * rate, i0 = Math.floor(x), f = x - i0;
+        dst[at + i] = ((src[i0] || 0) * (1 - f) + (src[i0 + 1] || 0) * f) * g;
+      }
+    };
+    for (let k = 0; k < channels; k++){ const d = out.getChannelData(k); copy(a, k, d, 0, la); copy(b, k, d, la, lb); }
+    a.buffer = out; a.off = 0; a.len = out.duration; a.vol = 1; a.muted = both;
+    savedAudio.delete(a.id);                                   // its sound changed, so it must be saved again
+  }
+  clips = clips.filter(c => c !== b); try{ b.gain.disconnect(); }catch(e){}
+  render(); select(a); changed();
+  status(`Glued “${a.name}” and “${b.name}” into one part.`);
+}
+function updateCutMarks(){       // the ✂ on the selected part at the playhead, and 🔗 when there is a part to glue on
+  document.querySelectorAll(".cutbtn,.gluebtn").forEach(el => el.remove());
+  const c = selected; if (!c || !c.el || state !== "idle") return;
+  const x = (pos - c.start) * pps;
+  if (pos - c.start >= MIN_PART && c.start + c.len - pos >= MIN_PART){
+    c.el.insertAdjacentHTML("beforeend", `<button class="cutbtn" style="left:${x - 18}px" aria-label="Cut here" title="Cut here">✂</button>`);
+    const b = c.el.querySelector(".cutbtn");
+    b.addEventListener("pointerdown", e => e.stopPropagation());
+    b.addEventListener("click", cutSelected);
+  }
+  if (nextInRow(c) && c.len * pps >= 150){
+    c.el.insertAdjacentHTML("beforeend", `<button class="gluebtn" aria-label="Glue to the next part" title="Glue to the next part">🔗 Glue</button>`);
+    const g = c.el.querySelector(".gluebtn");
+    g.addEventListener("pointerdown", e => e.stopPropagation());
+    g.addEventListener("click", glueSelected);
+  }
+}
+$("cutBtn").onclick = cutSelected;
+$("glueBtn").onclick = glueSelected;
+
 /* timeline click -> move playhead */
-function movePlayhead(clientX){
+function movePlayhead(clientX, keepSelection){
   const r = $("inner").getBoundingClientRect();
   pos = Math.max(0, snap((clientX - r.left) / pps));
-  select(null); render();
+  if (!keepSelection) select(null);
+  render();
 }
 let tap = null;
 $("timeline").addEventListener("pointerdown", e => {
   if (e.target.closest(".clip") || state !== "idle") return;
-  if (e.pointerType === "touch"){ tap = {x: e.clientX, y: e.clientY, scroll: $("timeline").scrollLeft}; return; } // wait: might be a swipe
-  movePlayhead(e.clientX);
+  const onRuler = !!e.target.closest("#ruler");
+  if (e.pointerType === "touch"){ tap = {x: e.clientX, y: e.clientY, scroll: $("timeline").scrollLeft, onRuler}; return; } // wait: might be a swipe
+  movePlayhead(e.clientX, onRuler);
 });
 $("timeline").addEventListener("pointerup", e => {
   const t = tap; tap = null;
   if (!t || state !== "idle") return;
   const still = Math.abs(e.clientX - t.x) < 10 && Math.abs(e.clientY - t.y) < 10 && $("timeline").scrollLeft === t.scroll;
-  if (still) movePlayhead(e.clientX);
+  if (still) movePlayhead(e.clientX, t.onRuler);
 });
 $("timeline").addEventListener("pointercancel", () => { tap = null; });
 
@@ -425,6 +501,7 @@ function select(c){
   document.querySelectorAll(".clip").forEach(el => el.classList.remove("sel"));
   document.querySelectorAll(".th").forEach(h => h.remove());
   if (c?.el){ c.el.classList.add("sel"); addHandles(c); }
+  updateCutMarks();
   $("selEmpty").style.display = c ? "none" : "block";
   $("selBox").style.display = c ? "block" : "none";
   if (!c) return;
@@ -573,7 +650,7 @@ function refreshButtons(){
   $("recBtn").textContent = state === "recording" ? "■ Stop" : "🔴 Record";
   $("recBtn").classList.toggle("on", state === "recording");
   $("recBtn").disabled = state === "playing";
-  ["homeBtn","exportBtn","addFileBtn","dupBtn","delBtn","bpmDown","bpmUp","newSongBtn","startNewBtn","continueBtn"].forEach(id => $(id).disabled = busy);
+  ["homeBtn","exportBtn","addFileBtn","dupBtn","delBtn","bpmDown","bpmUp","newSongBtn","startNewBtn","continueBtn","cutBtn","glueBtn"].forEach(id => $(id).disabled = busy);
   document.body.classList.toggle("busy", busy);   // hides the trim handles while playing or recording
   if (pendingSong){ $("recBtn").disabled = true; $("addFileBtn").disabled = true; }   // choose Continue or New first, so nothing saved gets overwritten
 }

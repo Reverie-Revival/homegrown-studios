@@ -35,6 +35,7 @@ The son wanted to record music by layering parts, but GarageBand was too complic
 ## Known gaps / likely next steps
 
 - Songs now save themselves on the device (IndexedDB, one song per device). Not yet tested on a real iPad (Safari may clear site data after a week of non-use unless the app is on the Home Screen). Multiple named songs would be a later step.
+- Cut and Glue (like trim, on the selected part): tap the selected part (or tap the ruler) to put the white line there; a ✂ appears on the part at the line (also a ✂ Cut button) and cuts it in two. 🔗 Glue (pill on the part and a button) sticks the next part in the same row onto the end of the selected one: two halves of one recording rejoin losslessly, anything else is merged into a new sound (volumes baked in; gaps closed). To remove a bad bit: cut twice, Delete the middle piece, Glue the outer pieces.
 - Trimming: the selected part always shows two white handles (no button); drag them to cut the start or end. Non-destructive, autosaved. No splitting a part in two yet.
 - Not yet tested on a real iPad (touch dragging, iOS mic routing, Safari audio quirks).
 - ScriptProcessorNode is deprecated; consider moving to an AudioWorklet once things are stable.
