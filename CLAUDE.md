@@ -1,0 +1,59 @@
+# Homegrown Studios
+
+A free, browser-based multitrack music recorder, built by James and his son as a family and homeschool project. He records parts one at a time (drums, guitar, vocals, anything) and stacks them into a song. It runs on the Mac (Chrome) and the iPad (Safari) with no recurring cost.
+
+## Why this exists
+
+The son wanted to record music by layering parts, but GarageBand was too complicated for him. Homegrown Studios keeps only what he actually uses, and every control is labeled in plain words. Building it ourselves means it gets shaped around how he works, and he sees how a real app comes together.
+
+## Who this is for
+
+- Primary user: James's son, a kid musician, not a technical user.
+- Devices: Mac (Chrome) and iPad (Safari, added to the Home Screen). Must work with touch as well as mouse.
+- Recording setup: built-in mic or a simple USB interface, with wired headphones (Bluetooth adds latency).
+
+## Core design principles
+
+1. **No confusing controls.** Every button says what it does in words (no "M"/"S" abbreviations). Prefer one obvious way to do something.
+2. **Any audio is just a "part".** There are no fixed instrument tracks. Each recording becomes a block on a timeline that he names, colors, and drags anywhere in the song.
+3. **Record over what's already there.** Recording always plays the existing song along with a metronome and a 1-2-3-4 count-in.
+4. **Kid-proof destructive actions.** Deleting asks "Sure?" first. Never lose a recording without an explicit action.
+
+## What exists today (v0, a single index.html)
+
+- Timeline with a bar/beat ruler, rows ("lanes"), and a playhead. Click the timeline to move the playhead.
+- 🔴 Record at the playhead: count-in, existing parts play along, a new part lands in the first free row.
+- Parts can be dragged left/right (snap to beat, toggleable) and up/down between rows.
+- Selected-part panel: name, 8 color swatches, volume, Mute, Copy (duplicate right after), Delete.
+- Play/Stop (spacebar too), ⏮ Start, BPM, Metronome on/off, Count-in on/off, Zoom.
+- Mic level meter; "Timing fix" latency slider (shifts new recordings earlier).
+- 📂 Add a sound file (decodes MP3/WAV/M4A into a part).
+- 💾 Save song as WAV (offline mixdown, muted parts excluded).
+- Recording uses Web Audio: getUserMedia (echo cancellation, noise suppression and auto gain all off) → ScriptProcessorNode capture → trimmed to the downbeat using the AudioContext clock, plus the latency offset.
+
+## Known gaps / likely next steps
+
+- Songs are not saved between sessions (in-memory only). Next: save projects per device in IndexedDB.
+- No trimming/splitting of parts yet.
+- Not yet tested on a real iPad (touch dragging, iOS mic routing, Safari audio quirks).
+- ScriptProcessorNode is deprecated; consider moving to an AudioWorklet once things are stable.
+- The latency slider is manual; an automatic calibration ("clap test" or loopback) would help.
+- Code is one file; split into modules (css/, js/) once it grows.
+
+## Explicitly out of scope (for now)
+
+- Accounts, cloud sync, sharing to other people, a social feed.
+- Software instruments, MIDI, effects plug-ins, mastering.
+- Paid services or anything with a recurring cost.
+
+## Architecture
+
+- **Pure client-side HTML/CSS/JS**, no build step, no framework, no server. Everything runs in the browser.
+- **Hosting**: GitHub Pages from `Reverie-Revival/homegrown-studios` (public repo; Pages requires it on the free plan). The mic requires HTTPS, which Pages provides.
+- **Testing**: Playwright with Chromium's fake mic (`--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`) for automated click-through tests. Always confirm by hand on the iPad before calling an iPad feature done.
+
+## Working agreements
+
+- Keep the UI simple enough for a kid. If a feature adds a control, ask whether it can be made automatic instead.
+- Make small, testable changes. Commit with clear messages and push so the live site updates.
+- When unsure what he'd want, ask James rather than guess.
