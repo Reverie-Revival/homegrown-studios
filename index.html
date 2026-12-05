@@ -7,9 +7,9 @@
 <style>
 :root{--bg:#14161c;--panel:#1e2129;--panel2:#272b35;--text:#f2f3f5;--dim:#9aa0ad;--rec:#ff4d4d;--play:#3ddc84;--accent:#ffb020;--line:#353a46;--lane:92px;--ruler:30px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none;touch-action:manipulation}
 body{padding:14px 16px 24px;max-width:1400px;margin:0 auto}
-button{font:inherit;font-weight:700;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 14px;cursor:pointer;white-space:nowrap}
+button{min-height:44px;touch-action:manipulation;font:inherit;font-weight:700;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 14px;cursor:pointer;white-space:nowrap}
 button:active{transform:scale(.97)}
 button:disabled{opacity:.35;cursor:default;transform:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -29,7 +29,7 @@ h1{font-size:24px;margin:0 0 4px}
 .spacer{flex:1}
 .setting{display:flex;align-items:center;gap:6px;background:var(--panel2);border-radius:12px;padding:5px 8px}
 .setting .lbl{font-size:13px;color:var(--dim)}
-.setting button{padding:5px 11px;border-radius:9px}
+.setting button{padding:5px 12px;border-radius:9px;min-width:44px}
 #bpm{font-weight:800;min-width:32px;text-align:center}
 .onoff{min-width:52px}
 .onoff.on{background:var(--accent);color:#000;border-color:var(--accent)}
@@ -85,14 +85,15 @@ h1{font-size:24px;margin:0 0 4px}
 .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .row input[type=range]{flex:1;min-width:120px;accent-color:var(--accent)}
 #selName{flex:1;min-width:140px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;color:var(--text);font:inherit;font-weight:700;padding:9px 10px;user-select:text;-webkit-user-select:text}
-.swatches{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
-.sw{width:32px;height:32px;border-radius:50%;padding:0;border:3px solid transparent}
+.swatches{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.sw{width:44px;height:44px;min-width:44px;border-radius:50%;padding:0;border:3px solid transparent}
 .sw.on{border-color:#fff}
 #selEmpty{color:var(--dim);font-size:14px}
 #delBtn.sure{background:var(--rec);color:#fff}
 #meter{height:10px;background:var(--panel2);border-radius:5px;overflow:hidden;margin-top:6px}
 #meterFill{height:100%;width:0;background:var(--play)}
 #exportLink{display:none;color:var(--play);font-weight:700}
+#exportLink.big{display:inline-block;background:var(--play);color:#06210f;border-radius:12px;padding:12px 16px;text-decoration:none}
 #fileIn{display:none}
 </style>
 <div class="bottom">
@@ -268,23 +269,37 @@ function startDrag(e, c){
     c.pendingLane = newLane;
     placeClip(c);
   };
-  c.el.onpointerup = () => {
-    c.el.onpointermove = c.el.onpointerup = null;
+  const finish = () => {
+    c.el.onpointermove = c.el.onpointerup = c.el.onpointercancel = null;
     if (c.pendingLane !== undefined){ c.lane = c.pendingLane; delete c.pendingLane; }
     drag = null; render();
   };
+  c.el.onpointerup = c.el.onpointercancel = finish;   // cancel = iPad took the touch away; keep the part where it is
 }
 
 /* timeline click -> move playhead */
+function movePlayhead(clientX){
+  const r = $("inner").getBoundingClientRect();
+  pos = Math.max(0, snap((clientX - r.left) / pps));
+  select(null); render();
+}
+let tap = null;
 $("timeline").addEventListener("pointerdown", e => {
   if (e.target.closest(".clip") || state !== "idle") return;
-  const r = $("inner").getBoundingClientRect();
-  pos = Math.max(0, snap((e.clientX - r.left) / pps));
-  select(null); render();
+  if (e.pointerType === "touch"){ tap = {x: e.clientX, y: e.clientY, scroll: $("timeline").scrollLeft}; return; } // wait: might be a swipe
+  movePlayhead(e.clientX);
 });
+$("timeline").addEventListener("pointerup", e => {
+  const t = tap; tap = null;
+  if (!t || state !== "idle") return;
+  const still = Math.abs(e.clientX - t.x) < 10 && Math.abs(e.clientY - t.y) < 10 && $("timeline").scrollLeft === t.scroll;
+  if (still) movePlayhead(e.clientX);
+});
+$("timeline").addEventListener("pointercancel", () => { tap = null; });
 
 /* ---------- selection panel ---------- */
 function select(c){
+  if (c !== selected) resetDelete();
   selected = c;
   document.querySelectorAll(".clip").forEach(el => el.classList.remove("sel"));
   if (c?.el) c.el.classList.add("sel");
@@ -312,15 +327,19 @@ $("dupBtn").onclick = () => {
   c.color = s.color; c.vol = s.vol; updateGain(c); render(); select(c);
   status(`Copied "${s.name}" right after the original. Drag it wherever you want.`);
 };
+let delArmed = null, delTimer = null;   // which part "Sure?" is waiting on
+function resetDelete(){
+  clearTimeout(delTimer); delArmed = null;
+  $("delBtn").classList.remove("sure"); $("delBtn").textContent = "🗑 Delete";
+}
 $("delBtn").onclick = () => {
   const b = $("delBtn");
   if (!selected || state !== "idle") return;
-  if (b.classList.contains("sure")){
+  if (delArmed === selected){
     clips = clips.filter(c => c !== selected);
     status(`"${selected.name}" deleted.`);
-    b.classList.remove("sure"); b.textContent = "🗑 Delete";
-    select(null); render();
-  } else { b.classList.add("sure"); b.textContent = "Sure?"; setTimeout(() => { b.classList.remove("sure"); b.textContent = "🗑 Delete"; }, 2500); }
+    resetDelete(); select(null); render();
+  } else { resetDelete(); delArmed = selected; b.classList.add("sure"); b.textContent = "Sure?"; delTimer = setTimeout(resetDelete, 2500); }
 };
 
 /* ---------- metronome ---------- */
@@ -459,8 +478,14 @@ async function exportMix(){
   const blob = toWav(await off.startRendering());
   const link = $("exportLink");
   if (link.href) URL.revokeObjectURL(link.href);
-  link.href = URL.createObjectURL(blob); link.style.display = "inline"; link.click();
-  status("Song saved to your Downloads folder (muted parts left out).");
+  link.href = URL.createObjectURL(blob); link.style.display = "inline";
+  if (navigator.maxTouchPoints > 0){   // iPad/phone: downloads must start from a real tap
+    link.classList.add("big"); link.textContent = "⬇ Tap here to save your song";
+    status("Your song is ready. Tap the green “Tap here to save your song” button (muted parts left out).");
+  } else {
+    link.classList.remove("big"); link.textContent = "Click to save"; link.click();
+    status("Song saved to your Downloads folder (muted parts left out).");
+  }
 }
 function toWav(buf){
   const ch = buf.numberOfChannels, sr = buf.sampleRate, n = buf.length;
@@ -489,9 +514,12 @@ $("zoomIn").onclick = () => { pps = Math.min(400, pps * 1.5); render(); };
 $("zoomOut").onclick = () => { pps = Math.max(10, pps / 1.5); render(); };
 $("lat").oninput = e => { latencyMs = +e.target.value; $("latVal").textContent = latencyMs + " ms"; };
 $("exportBtn").onclick = exportMix;
+document.addEventListener("keyup", e => {   // stop a focused button from also "clicking" when Space is released
+  if (e.code === "Space" && e.target.tagName !== "INPUT") e.preventDefault();
+});
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT") return;
-  if (e.code === "Space"){ e.preventDefault(); state === "idle" ? play() : stop(); }
+  if (e.code === "Space"){ e.preventDefault(); if (!e.repeat) state === "idle" ? play() : stop(); }
   if ((e.key === "Delete" || e.key === "Backspace") && selected && state === "idle") $("delBtn").click();
 });
 window.addEventListener("resize", render);
