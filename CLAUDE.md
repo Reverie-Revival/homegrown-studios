@@ -26,8 +26,7 @@ The son wanted to record music by layering parts, but GarageBand was too complic
 - Parts can be dragged left/right (snap to beat, toggleable) and up/down between rows.
 - A "Move along the song" slider under the timeline scrolls left/right (always visible, finger-sized); it grows as the song gets longer.
 - Selected-part panel: name, 8 color swatches, volume, Mute, Copy (duplicate right after), Delete.
-- Play/Stop (spacebar too), ⏮ Start, BPM, Metronome on/off, Count-in on/off, Zoom.
-- Mic level meter; "Timing fix" latency slider (shifts new recordings earlier).
+- Main bar: Play/Stop (spacebar too), ⏮ Start, BPM, and a "⚙ More settings" button. Behind it (hidden by default): Metronome, Count-in, Snap to beat, Zoom, mic meter and the Timing fix slider.
 - 📂 Add a sound file (decodes MP3/WAV/M4A into a part).
 - Autosave to the device (IndexedDB): after every change; on open, "Continue your song" or "Start a new song" (asks Sure?); a "New song" button (asks Sure?) in the Sounds card.
 - 💾 Save song as WAV (offline mixdown, muted parts excluded).

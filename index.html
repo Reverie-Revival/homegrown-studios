@@ -53,10 +53,18 @@ h1{font-size:24px;margin:0 0 4px}
   <button id="homeBtn" title="Back to the start">⏮ Start</button>
   <div class="spacer"></div>
   <div class="setting"><span class="lbl">Speed (BPM)</span><button id="bpmDown">−</button><span id="bpm">100</span><button id="bpmUp">+</button></div>
+  <button id="moreBtn" aria-expanded="false">⚙ More settings</button>
+</div>
+<div class="bar" id="more" style="display:none">
   <div class="setting"><span class="lbl">Metronome</span><button id="clickBtn" class="onoff on">On</button></div>
   <div class="setting"><span class="lbl">Count-in</span><button id="countBtn" class="onoff on">On</button></div>
   <div class="setting"><span class="lbl">Snap to beat</span><button id="snapBtn" class="onoff on">On</button></div>
   <div class="setting"><span class="lbl">Zoom</span><button id="zoomOut">−</button><button id="zoomIn">+</button></div>
+  <div class="moreCard">
+    <div class="row"><span style="font-size:14px;color:var(--dim)">Mic</span><div id="meter"><div id="meterFill"></div></div></div>
+    <div class="row"><span style="font-size:14px">Timing fix</span><input id="lat" type="range" min="0" max="400" step="5" value="0"><b id="latVal">0 ms</b></div>
+    <p>Only use the timing fix if new recordings sound late against the others: slide it right, then record again. Wear headphones while recording so the mic only hears you.</p>
+  </div>
 </div>
 <div id="countBig"></div>
 
@@ -88,7 +96,7 @@ h1{font-size:24px;margin:0 0 4px}
 <div id="scrollRow"><span>◀ Move along the song ▶</span><input id="scrollBar" type="range" min="0" max="0" step="1" value="0" aria-label="Move along the song"></div>
 
 <style>
-.bottom{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px;margin-top:12px}
+.bottom{display:grid;grid-template-columns:2fr 1fr;gap:10px;margin-top:12px}
 @media (max-width:900px){.bottom{grid-template-columns:1fr}}
 .card{background:var(--panel);border-radius:18px;padding:12px 14px}
 .card h2{font-size:15px;margin:0 0 8px;color:var(--dim);font-weight:600}
@@ -101,7 +109,10 @@ h1{font-size:24px;margin:0 0 4px}
 .sw.on{border-color:#fff}
 #selEmpty{color:var(--dim);font-size:14px}
 #delBtn.sure{background:var(--rec);color:#fff}
-#meter{height:10px;background:var(--panel2);border-radius:5px;overflow:hidden;margin-top:6px}
+#meter{flex:1;min-width:120px;height:10px;background:var(--panel2);border-radius:5px;overflow:hidden}
+.moreCard{flex:1 1 320px;min-width:260px}
+.moreCard .row{margin:4px 0}
+.moreCard p{margin:4px 0 0;color:var(--dim);font-size:13px}
 #meterFill{height:100%;width:0;background:var(--play)}
 #exportLink{display:none;color:var(--play);font-weight:700}
 #exportLink.big{display:inline-block;background:var(--play);color:#06210f;border-radius:12px;padding:12px 16px;text-decoration:none}
@@ -116,13 +127,6 @@ h1{font-size:24px;margin:0 0 4px}
       <div class="swatches" id="swatches"></div>
       <div class="row"><span style="font-size:14px;color:var(--dim)">Volume</span><input id="selVol" type="range" min="0" max="1.5" step="0.01"></div>
     </div>
-  </div>
-  <div class="card">
-    <h2>Mic & timing</h2>
-    <div id="meter"><div id="meterFill"></div></div>
-    <p>Wear headphones while recording so the mic only hears you.</p>
-    <div class="row"><span style="font-size:14px">Timing fix</span><input id="lat" type="range" min="0" max="400" step="5" value="0"><b id="latVal">0 ms</b></div>
-    <p>If new recordings sound late against the others, slide right and record again.</p>
   </div>
   <div class="card">
     <h2>Sounds & saving</h2>
@@ -633,6 +637,13 @@ $("zoomIn").onclick = () => { pps = Math.min(400, pps * 1.5); render(); };
 $("zoomOut").onclick = () => { pps = Math.max(10, pps / 1.5); render(); };
 $("lat").oninput = e => { latencyMs = +e.target.value; $("latVal").textContent = latencyMs + " ms"; changed(); };
 $("exportBtn").onclick = exportMix;
+$("moreBtn").onclick = () => {
+  const open = $("more").style.display === "none";
+  $("more").style.display = open ? "flex" : "none";
+  $("moreBtn").setAttribute("aria-expanded", open);
+  $("moreBtn").textContent = open ? "⚙ Hide settings" : "⚙ More settings";
+  render();
+};
 document.addEventListener("keyup", e => {   // stop a focused button from also "clicking" when Space is released
   if (e.code === "Space" && e.target.tagName !== "INPUT") e.preventDefault();
 });
